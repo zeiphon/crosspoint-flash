@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,12 @@ class FlashcardStudyActivity final : public Activity {
   void render(RenderLock&&) override;
   // Sleep leaves the card on the panel instead of the sleep image.
   bool sleepsOnCurrentScreen() const override { return true; }
+  // Notes the deck so the wake after this sleep comes back to it (afterWake).
+  void prepareForSleep() override;
+
+  // On a wake from sleep: this deck's study screen when the device slept on it, else nullptr
+  // so upstream routing runs. Holding Back while waking goes Home instead, as for books.
+  static std::unique_ptr<Activity> afterWake(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
  private:
   enum class State : uint8_t { Front, Back, Done, Error };
@@ -30,6 +37,8 @@ class FlashcardStudyActivity final : public Activity {
 
   void loadNext();
   void grade(uint8_t rating);
+  // Back of the card: turns front-button presses into grades, guarding against brushed buttons.
+  void gradeLoop();
   void exitToDeckList();
   // Syncs, then comes back to this deck.
   void openSync();
@@ -61,6 +70,8 @@ class FlashcardStudyActivity final : public Activity {
   bool hadCards = false;
   const char* errorText = "";
   unsigned long shownAtMs = 0;
+  unsigned long backShownAtMs = 0;
+  int armedSlot = -1;  // the slot whose press may grade on release; see gradeLoop()
   int cardsSinceFullRefresh = 0;
   bool firstRender = true;
   flashcards::CardFont cardFont;

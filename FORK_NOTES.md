@@ -66,12 +66,15 @@ Each is meant to be a small call into `src/flashcards/`. File and line are from
 2. **Sleep screen (done).** `Activity::sleepsOnCurrentScreen()` (`src/activities/Activity.h`),
    read by `ActivityManager::goToSleep` and passed to `SleepActivity` as `keepScreen`, which
    takes the Quick Resume path (`renderLastScreenSleepScreen`: the frame stays, a moon is added).
-   The study screen returns true, so it sleeps on the card instead of the sleep image. No frame
-   is saved, so wake still goes Home; desk mode will add that.
+   The study screen returns true, so it sleeps on the card instead of the sleep image.
 3. **Wake routing.** One branch beside `goToReader` at the end of `setup()`
-   (`src/main.cpp`, about line 940), plus the Quick Resume frame save in
-   `enterDeepSleep()` (`src/main.cpp:599-616`).
-   Done so far: `SILENT_REBOOT_TARGET_FLASHCARDS` and `silentRestartToFlashcards()`
+   (`src/main.cpp`, about line 965): `FlashcardStudyActivity::afterWake`. The study screen's
+   `prepareForSleep()` (upstream's hook, called from `enterDeepSleep()`) writes
+   `/.flashcards/resume.json`; the next non-silent boot takes (deletes) it and opens that deck.
+   Holding Back while waking goes Home, as upstream does for books. A sleep wake skips the
+   splash; the card's first paint is a HALF_REFRESH over the retained frame. Desk mode may add
+   the Quick Resume frame save (`enterDeepSleep()`, `src/main.cpp:599-616`) to make it FAST.
+   Also: `SILENT_REBOOT_TARGET_FLASHCARDS` and `silentRestartToFlashcards()`
    (`src/main.cpp`, `src/SilentRestart.h`), so leaving the sync screen reboots into the flash-card
    list, as upstream's Wi-Fi screens reboot to give the heap back.
 5. **Protected paths (done).** `/.flashcards/settings.json` is in `SENSITIVE_FILES`
@@ -180,6 +183,9 @@ Design points:
   the front or the back. In the menu the front buttons are Close, Select, Up and Down, Up being
   the one first in reading order; the side buttons also move. A 1 s hold on Back leaves for
   the deck list from anywhere. Front buttons reveal on the front and grade on the back.
+  A grade counts on release, only for a press made at least 400 ms after the answer appears;
+  a button held through the reveal never grades, and two grade buttons pressed together record
+  nothing, so a brushed neighbour cannot grade.
 - The study screen sleeps after CrossPoint's own "Time to sleep" setting, like the reader.
 - An Again card is not shown again in the same offline session. A second answer for the
   same card at the same `mod` would come back `duplicate`; the next fetch brings it back.

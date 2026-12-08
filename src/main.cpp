@@ -56,8 +56,9 @@
 #include "activities/ActivityManager.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
-#include "flashcards/FlashcardSync.h"          // fork
-#include "flashcards/FlashcardSyncActivity.h"  // fork
+#include "flashcards/FlashcardStudyActivity.h"  // fork
+#include "flashcards/FlashcardSync.h"           // fork
+#include "flashcards/FlashcardSyncActivity.h"   // fork
 #include "fontIds.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
@@ -964,6 +965,9 @@ void setup() {
     // through to the sleep-wake "resume reader" logic, which fires on stale
     // openEpubPath + lastSleepFromReader from a prior session.
     activityManager.goHome();
+  } else if (auto flashcardWake = FlashcardStudyActivity::afterWake(renderer, mappedInputManager)) {
+    // fork: slept on a flash card, so wake on that deck.
+    activityManager.replaceActivity(std::move(flashcardWake));
   } else if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader ||
              mappedInputManager.isPressed(MappedInputManager::Button::Back) || APP_STATE.readerActivityLoadCount > 0) {
     // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity

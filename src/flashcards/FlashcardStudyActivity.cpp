@@ -20,6 +20,10 @@ namespace {
 using Button = MappedInputManager::Button;
 
 constexpr unsigned long EXIT_HOLD_MS = 1000;
+// Grade presses this soon after the answer appears are ignored: a brushed neighbour of the Show press.
+constexpr unsigned long GRADE_GUARD_MS = 400;
+constexpr int NO_GRADE = -1;
+constexpr int GRADE_CONFLICT = -2;     // two grade buttons down together: record nothing
 constexpr int HINT_W = 106;            // matches BaseTheme::drawButtonHints
 constexpr int HINT_H_PORTRAIT = 56;    // room for a name and an interval
 constexpr int HINT_W_LANDSCAPE = 120;  // the label column on the right edge
@@ -84,6 +88,19 @@ void FlashcardStudyActivity::onExit() {
   Activity::onExit();
 }
 
+void FlashcardStudyActivity::prepareForSleep() {
+  // ActivityManager holds RenderLock here; this only writes the SD card.
+  flashcards::setResumeDeck(deckId, deckName);
+}
+
+std::unique_ptr<Activity> FlashcardStudyActivity::afterWake(GfxRenderer& renderer, MappedInputManager& mappedInput) {
+  int64_t id = 0;
+  std::string name;
+  // Taken (deleted) before the screen opens, so a crash while loading lands Home next time.
+  if (!flashcards::takeResumeDeck(id, name) || mappedInput.isPressed(MappedInputManager::Button::Back)) return nullptr;
+  return std::make_unique<FlashcardStudyActivity>(renderer, mappedInput, id, std::move(name));
+}
+
 void FlashcardStudyActivity::loadNext() {
   while (pos < order.size()) {
     if (flashcards::loadCard(deckId, order[pos], card)) {
@@ -142,20 +159,13 @@ void FlashcardStudyActivity::loop() {
           RenderLock lock;  // render() reads state and card
           state = State::Back;
         }
+        backShownAtMs = millis();
+        armedSlot = NO_GRADE;
         requestUpdate();
       }
       break;
     case State::Back:
-      for (int slot = 0; slot < 4; ++slot) {
-        if (mappedInput.wasReleased(buttonForSlot(slot))) {
-          {
-            RenderLock lock;  // grade() replaces the card render() may be drawing
-            grade(gradeForSlot(slot));
-          }
-          requestUpdate();
-          return;
-        }
-      }
+      gradeLoop();
       break;
     case State::Done:
     case State::Error:
@@ -168,12 +178,39 @@ void FlashcardStudyActivity::loop() {
   }
 }
 
+// A grade counts on release, and only for a button pressed after the answer appeared (past the
+// guard) with no other grade button pressed alongside it.
+void FlashcardStudyActivity::gradeLoop() {
+  const bool guardOver = millis() - backShownAtMs >= GRADE_GUARD_MS;
+  for (int slot = 0; slot < 4; ++slot) {
+    if (guardOver && mappedInput.wasPressed(buttonForSlot(slot))) {
+      armedSlot = armedSlot == NO_GRADE || armedSlot == slot ? slot : GRADE_CONFLICT;
+    }
+  }
+  for (int slot = 0; slot < 4; ++slot) {
+    if (armedSlot != slot || !mappedInput.wasReleased(buttonForSlot(slot))) continue;
+    armedSlot = NO_GRADE;
+    {
+      RenderLock lock;  // grade() replaces the card render() may be drawing
+      grade(gradeForSlot(slot));
+    }
+    requestUpdate();
+    return;
+  }
+  if (armedSlot == GRADE_CONFLICT) {
+    bool anyHeld = false;
+    for (int slot = 0; slot < 4; ++slot) anyHeld = anyHeld || mappedInput.isPressed(buttonForSlot(slot));
+    if (!anyHeld) armedSlot = NO_GRADE;  // all let go: the next press counts
+  }
+}
+
 void FlashcardStudyActivity::setMenuOpen(const bool open) {
   {
     RenderLock lock;  // render() reads menuOpen and menuIndex
     menuOpen = open;
     menuIndex = 0;
   }
+  armedSlot = NO_GRADE;  // the press that closes the menu is not a grade
   requestUpdate();
 }
 
