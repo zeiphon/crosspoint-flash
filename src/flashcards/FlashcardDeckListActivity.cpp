@@ -1,20 +1,27 @@
 #include "FlashcardDeckListActivity.h"
 
+#include <Logging.h>
+#include <Memory.h>
+
 #include <memory>
 
+#include "FlashcardFontActivity.h"
 #include "FlashcardStudyActivity.h"
+#include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
 
 namespace fui = freeink::ui;
 
-FlashcardDeckListActivity::FlashcardDeckListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-    : UiListActivity("FlashcardDecks", renderer, mappedInput) {}
+FlashcardDeckListActivity::FlashcardDeckListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
+                                                     const bool focusCardFont)
+    : UiListActivity("FlashcardDecks", renderer, mappedInput), focusCardFont(focusCardFont) {}
 
 void FlashcardDeckListActivity::onEnter() {
   settings.load();
   flashcards::loadDecks(decks);
   flashcards::QueueSummary queue;
   flashcards::loadQueue(queue);
+  queuedCount = queue.count;
   queuedText = std::to_string(queue.count);
 
   subtitles.clear();
@@ -26,6 +33,7 @@ void FlashcardDeckListActivity::onEnter() {
   }
   buildItems();
   UiListActivity::onEnter();
+  if (focusCardFont) nav.selected = fontRow;  // back from the font picker
 }
 
 void FlashcardDeckListActivity::buildItems() {
@@ -54,12 +62,33 @@ void FlashcardDeckListActivity::buildItems() {
   waiting.actionValue = static_cast<int16_t>(items.size());
   items.push_back(waiting);
 
+  fui::ListItem clear;
+  clear.label = "Clear waiting answers";
+  clear.enabled = queuedCount > 0;
+  clearRow = static_cast<int>(items.size());
+  clear.actionValue = static_cast<int16_t>(clearRow);
+  items.push_back(clear);
+
   fui::ListItem orientation;
   orientation.label = "Study orientation";
   orientation.value = orientationLabel();
   orientationRow = static_cast<int>(items.size());
   orientation.actionValue = static_cast<int16_t>(orientationRow);
   items.push_back(orientation);
+
+  fui::ListItem font;
+  font.label = "Card font";
+  font.value = settings.cardFont.empty() ? "Built-in" : settings.cardFont.c_str();
+  fontRow = static_cast<int>(items.size());
+  font.actionValue = static_cast<int16_t>(fontRow);
+  items.push_back(font);
+
+  fui::ListItem weight;
+  weight.label = "Front text";
+  weight.value = weightLabel();
+  weightRow = static_cast<int>(items.size());
+  weight.actionValue = static_cast<int16_t>(weightRow);
+  items.push_back(weight);
 }
 
 void FlashcardDeckListActivity::activateIndex(const int index) {
@@ -71,6 +100,21 @@ void FlashcardDeckListActivity::activateIndex(const int index) {
         std::make_unique<FlashcardStudyActivity>(renderer, mappedInput, deck.id, deck.name));
     return;
   }
+  if (index == weightRow) {
+    settings.boldFront = !settings.boldFront;
+    settings.save();
+    items[weightRow].value = weightLabel();  // in place, as for orientation
+    requestUpdate();
+    return;
+  }
+  if (index == fontRow) {
+    activityManager.replaceActivity(std::make_unique<FlashcardFontActivity>(renderer, mappedInput));
+    return;
+  }
+  if (index == clearRow && queuedCount > 0) {
+    confirmClear();
+    return;
+  }
   if (index == orientationRow) {
     settings.orientation = settings.orientation == flashcards::Orientation::Landscape
                                ? flashcards::Orientation::Portrait
@@ -80,6 +124,27 @@ void FlashcardDeckListActivity::activateIndex(const int index) {
     items[orientationRow].value = orientationLabel();
     requestUpdate();
   }
+}
+
+void FlashcardDeckListActivity::confirmClear() {
+  const std::string heading = "Clear " + std::to_string(queuedCount) + (queuedCount == 1 ? " answer?" : " answers?");
+  auto handler = [this](const ActivityResult& res) {
+    if (res.isCancelled || !flashcards::clearQueue()) return;
+    {
+      RenderLock lock(*this);  // the render task reads the row text and state
+      queuedCount = 0;
+      queuedText = "0";  // fits the existing buffer, so the row's pointer stays valid
+      items[clearRow].enabled = false;
+    }
+    requestUpdate();
+  };
+  auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(
+      renderer, mappedInput, heading, "These grades have not reached Anki yet. They will be lost.", "Cancel", "Clear");
+  if (!confirmation) {
+    LOG_ERR("FCARD", "OOM: clear confirmation");
+    return;
+  }
+  startActivityForResult(std::move(confirmation), std::move(handler));
 }
 
 void FlashcardDeckListActivity::onBackButton() { activityManager.goHome(HomeMenuItem::FLASHCARDS); }

@@ -58,6 +58,11 @@ Each is meant to be a small call into `src/flashcards/`. File and line are from
    `src/activities/home/HomeActivity.h`; count, label, icon and dispatch in
    `src/activities/home/HomeActivity.cpp`. The entry sits above Settings on the
    classic list Home only; the cover-grid Home (PSRAM boards) is unchanged.
+   The icon is `UIIcon::Flashcards` (end of the enum in
+   `src/components/themes/BaseTheme.h`), drawn from
+   `src/components/icons/flashcards.h` by Lyra's `iconForName`
+   (`src/components/themes/lyra/LyraTheme.cpp`). Classic and RoundedRaff draw
+   no Home icons. Regenerate the icon with `tools/flashcards-icon/make_icon.py`.
 2. **Sleep screen.** In desk mode, take the keep-the-current-screen path in
    `SleepActivity::onEnter` (`src/activities/boot_sleep/SleepActivity.cpp:733`),
    which already exists for Quick Resume (`renderLastScreenSleepScreen`).
@@ -135,7 +140,9 @@ All in `src/flashcards/`:
 | --- | --- |
 | `FlashcardStore` | SD files under `/.flashcards`: decks, card cache index, answer queue, settings |
 | `CardText` | Fits card text to a box: wraps, shrinks a font step at a time, ellipsis at the end |
-| `FlashcardDeckListActivity` | Home > Flash cards: decks, queue size, orientation toggle |
+| `CardFont` | The card font's sizes as font steps: built-in NotoSans, or an SD `.cpfont` family |
+| `FlashcardDeckListActivity` | Home > Flash cards: decks, queue size and clear, orientation, card font |
+| `FlashcardFontActivity` | Card font picker: built-in, then installed SD families |
 | `FlashcardStudyActivity` | Front, reveal, back, four grades |
 
 Design points:
@@ -144,6 +151,17 @@ Design points:
 - Large card text draws NotoSans 18 scaled up with `drawScaledCodepoint` (the drop-cap path),
   at 2x, 1.5x and 1.25x, then the unscaled 18, 16, 14 and 12 pt fonts. Text with a glyph
   NotoSans lacks skips the scaled steps, because only `drawText` falls back to other fonts.
+- "Front text" sets the front of a card to Regular (default) or Bold. .cpfont families have only
+  regular, bold, italic and bold-italic, so there is no in-between weight.
+- The card font setting picks an SD `.cpfont` family instead (`/.fonts` or `/fonts`, as for
+  the reader). The study screen loads every size it ships from 12 pt up (at most 8, while
+  the largest free heap block is at least 48 KB) under its own font ids, and unloads them on
+  exit. The largest size is scaled up to about 36, 28 and 22 pt when it is smaller than
+  those. Layout prewarms each size's glyphs for the card text in one SD pass. A missing or
+  unloadable family falls back to NotoSans. TTF files are not offered: the X4 has no vector
+  font engine. To make a family with large sizes:
+  `python lib/EpdFont/scripts/fontconvert_sdcard.py --regular R.ttf --bold B.ttf
+  --sizes 12,14,16,18,24,28,36 --intervals latin-ext,punctuation --name Family --output-dir Family`
 - Grades follow screen reading order: left to right in portrait, top to bottom in landscape.
   Each physical slot is mapped through the user's front-button remapping, so a grade always
   follows the label drawn beside its button.
@@ -163,7 +181,8 @@ Design points:
 decks (24 and 4 cards: accents and ñ, a long multi-line back, an empty front, an empty-looking
 back, an unbreakable long word, and all three queues). Copy it to the SD card root.
 `/.flashcards/queue.jsonl` then collects one line per grade, in the `POST /answers` shape.
-Delete it to study the same cards again.
+To study the same cards again, use "Clear waiting answers" in the flash-card list (it
+asks first), or delete the file.
 
 ## Still to check
 

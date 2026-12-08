@@ -23,6 +23,8 @@ enum class Orientation : uint8_t { Portrait, Landscape };
 
 struct Settings {
   Orientation orientation = Orientation::Portrait;
+  std::string cardFont;    // an SD font family name; empty for the built-in font
+  bool boldFront = false;  // draw the front of a card in the font's bold style
 
   // Missing or unreadable file leaves the defaults.
   void load();
@@ -72,6 +74,9 @@ struct QueueSummary {
 
 // Scans queue.jsonl. A missing file is an empty queue.
 bool loadQueue(QueueSummary& out);
+
+// Deletes the queue and every answer in it. A missing file counts as cleared.
+bool clearQueue();
 
 // Appends one answer in the POST /answers shape, with a new UUID v4 id. rating is 1 to 4.
 bool appendAnswer(const Card& card, uint8_t rating, uint32_t timeTakenMs);

@@ -1,12 +1,11 @@
 #include "CardText.h"
 
 #include <EpdFontData.h>
+#include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <Utf8.h>
 
 #include <climits>
-
-#include "fontIds.h"
 
 namespace flashcards {
 namespace {
@@ -96,23 +95,21 @@ void CardText::truncateLast(const GfxRenderer& renderer, const Step& s, const in
   last += ELLIPSIS;
 }
 
-void CardText::layout(const GfxRenderer& renderer, const std::string& text, const int w, const int h, const Size size,
-                      const EpdFontFamily::Style textStyle) {
-#ifndef OMIT_FONTS
-  static constexpr Step LARGE[] = {{NOTOSANS_18_FONT_ID, 512}, {NOTOSANS_18_FONT_ID, 384}, {NOTOSANS_18_FONT_ID, 320},
-                                   {NOTOSANS_18_FONT_ID, 256}, {NOTOSANS_16_FONT_ID, 256}, {NOTOSANS_14_FONT_ID, 256},
-                                   {NOTOSANS_12_FONT_ID, 256}};
-  static constexpr Step SMALL[] = {{NOTOSANS_14_FONT_ID, 256}, {NOTOSANS_12_FONT_ID, 256}};
-#else
-  static constexpr Step LARGE[] = {{NOTOSANS_14_FONT_ID, 512}, {NOTOSANS_14_FONT_ID, 384}, {NOTOSANS_14_FONT_ID, 256}};
-  static constexpr Step SMALL[] = {{NOTOSANS_14_FONT_ID, 256}};
-#endif
-  const Step* steps = size == Size::Large ? LARGE : SMALL;
-  const int count = size == Size::Large ? sizeof(LARGE) / sizeof(LARGE[0]) : sizeof(SMALL) / sizeof(SMALL[0]);
+void CardText::layout(const GfxRenderer& renderer, const std::string& text, const int w, const int h,
+                      const std::vector<FontStep>& steps, const EpdFontFamily::Style textStyle) {
+  const int count = static_cast<int>(steps.size());
   style = textStyle;
+  auto* fcm = renderer.getFontCacheManager();
+  int warmedFontId = 0;
 
   for (int i = 0; i < count; ++i) {
     step = steps[i];
+    // Read an SD font's glyphs for this text in one pass, not one SD read per
+    // character while measuring. A built-in font ignores this.
+    if (fcm && step.fontId != warmedFontId) {
+      fcm->prewarmCache(step.fontId, text.c_str(), static_cast<uint8_t>(1u << style));
+      warmedFontId = step.fontId;
+    }
     lineHeight = renderer.getLineHeight(step.fontId) * step.scale256 / 256;
     ascender = renderer.getFontAscenderSize(step.fontId) * step.scale256 / 256;
     const int maxLines = lineHeight > 0 ? h / lineHeight : 0;

@@ -147,7 +147,8 @@ enum UIIcon {
   Hotspot,
   Bookmark,
   Usb,
-  Blocks
+  Blocks,
+  Flashcards  // fork: flash cards
 };
 
 // Default theme implementation (Classic Theme)

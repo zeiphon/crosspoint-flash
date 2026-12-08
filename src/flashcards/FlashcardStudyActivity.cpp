@@ -23,6 +23,7 @@ constexpr int HINT_W = 106;            // matches BaseTheme::drawButtonHints
 constexpr int HINT_H_PORTRAIT = 56;    // room for a name and an interval
 constexpr int HINT_W_LANDSCAPE = 120;  // the label column on the right edge
 constexpr int MARGIN = 16;
+constexpr int CORNER_RADIUS = 8;
 constexpr const char* GRADE_NAMES[4] = {"Again", "Hard", "Good", "Easy"};
 constexpr const char* MENU_ITEMS[] = {"Resume", "Back to decks", "Exit to Home"};
 constexpr int MENU_COUNT = sizeof(MENU_ITEMS) / sizeof(MENU_ITEMS[0]);
@@ -53,8 +54,12 @@ FlashcardStudyActivity::FlashcardStudyActivity(GfxRenderer& renderer, MappedInpu
 void FlashcardStudyActivity::onEnter() {
   Activity::onEnter();
   settings.load();
-  renderer.setOrientation(landscape() ? GfxRenderer::Orientation::LandscapeCounterClockwise
-                                      : GfxRenderer::Orientation::Portrait);
+  {
+    RenderLock lock;  // the render task reads the renderer's font table
+    cardFont.load(renderer, settings.cardFont);
+    renderer.setOrientation(landscape() ? GfxRenderer::Orientation::LandscapeCounterClockwise
+                                        : GfxRenderer::Orientation::Portrait);
+  }
 
   std::vector<flashcards::CardRef> cached;
   flashcards::loadCardIndex(deckId, cached);
@@ -71,6 +76,8 @@ void FlashcardStudyActivity::onEnter() {
 }
 
 void FlashcardStudyActivity::onExit() {
+  // ActivityManager calls onExit with RenderLock held.
+  cardFont.unload(renderer);
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
   Activity::onExit();
 }
@@ -218,13 +225,12 @@ void FlashcardStudyActivity::drawMenu(const Rect& area) const {
   const int h = rowH * MENU_COUNT + PAD * 2;
   const int x = area.x + (area.w - w) / 2;
   const int y = area.y + (area.h - h) / 2;
-  renderer.fillRect(x, y, w, h, false);
-  renderer.drawRect(x, y, w, h);
-  renderer.drawRect(x + 1, y + 1, w - 2, h - 2);
+  renderer.fillRoundedRect(x, y, w, h, CORNER_RADIUS, Color::White);
+  renderer.drawRoundedRect(x, y, w, h, 2, CORNER_RADIUS, true);
   for (int i = 0; i < MENU_COUNT; ++i) {
     const int rowY = y + PAD + i * rowH;
     const bool selected = i == menuIndex;
-    if (selected) renderer.fillRect(x + PAD, rowY, w - PAD * 2, rowH);
+    if (selected) renderer.fillRoundedRect(x + PAD, rowY, w - PAD * 2, rowH, CORNER_RADIUS - 2, Color::Black);
     const int textY = rowY + (rowH - renderer.getLineHeight(UI_12_FONT_ID)) / 2;
     renderer.drawText(UI_12_FONT_ID, x + PAD * 2, textY, MENU_ITEMS[i], !selected);
   }
@@ -259,7 +265,7 @@ FlashcardStudyActivity::Rect FlashcardStudyActivity::cardArea(int& statusY) cons
 }
 
 void FlashcardStudyActivity::drawHint(const Rect& r, const char* name, const char* sub) const {
-  renderer.drawRect(r.x, r.y, r.w, r.h);
+  renderer.drawRoundedRect(r.x, r.y, r.w, r.h, 1, CORNER_RADIUS, true);
   const int nameH = renderer.getLineHeight(UI_10_FONT_ID);
   const int subH = sub && *sub ? renderer.getLineHeight(SMALL_FONT_ID) : 0;
   int y = r.y + (r.h - nameH - subH) / 2;
@@ -286,8 +292,8 @@ void FlashcardStudyActivity::render(RenderLock&&) {
   freshCard = false;
   switch (state) {
     case State::Front: {
-      mainText.layout(renderer, card.front.empty() ? "(empty)" : card.front, area.w, area.h,
-                      flashcards::CardText::Size::Large, EpdFontFamily::BOLD);
+      mainText.layout(renderer, card.front.empty() ? "(empty)" : card.front, area.w, area.h, cardFont.largeSteps(),
+                      settings.boldFront ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
       mainText.draw(renderer, area.x, area.y, area.w, area.h);
       if (!menuOpen) {
         for (int slot = 0; slot < 4; ++slot) drawHint(slotRect(slot), "Show", nullptr);
@@ -297,14 +303,13 @@ void FlashcardStudyActivity::render(RenderLock&&) {
     case State::Back: {
       // The prompt stays small at the top; the answer takes the rest.
       const int promptMax = area.h / 4;
-      promptText.layout(renderer, card.front, area.w, promptMax, flashcards::CardText::Size::Small);
+      promptText.layout(renderer, card.front, area.w, promptMax, cardFont.smallSteps());
       const int promptH = promptText.height();
       promptText.draw(renderer, area.x, area.y, area.w, promptH);
       const int ruleY = area.y + promptH + 8;
       renderer.drawLine(area.x, ruleY, area.x + area.w, ruleY);
       const Rect answer{area.x, ruleY + 8, area.w, area.y + area.h - ruleY - 8};
-      mainText.layout(renderer, card.back.empty() ? "(empty)" : card.back, answer.w, answer.h,
-                      flashcards::CardText::Size::Large);
+      mainText.layout(renderer, card.back.empty() ? "(empty)" : card.back, answer.w, answer.h, cardFont.largeSteps());
       mainText.draw(renderer, answer.x, answer.y, answer.w, answer.h);
       for (int slot = 0; slot < 4 && !menuOpen; ++slot) {
         const uint8_t g = gradeForSlot(slot);

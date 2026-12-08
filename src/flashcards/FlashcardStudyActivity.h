@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "CardFont.h"
 #include "CardText.h"
 #include "FlashcardStore.h"
 #include "activities/Activity.h"
@@ -58,6 +59,7 @@ class FlashcardStudyActivity final : public Activity {
   unsigned long shownAtMs = 0;
   int cardsSinceFullRefresh = 0;
   bool firstRender = true;
+  flashcards::CardFont cardFont;
   flashcards::CardText mainText;
   flashcards::CardText promptText;
 };

@@ -583,7 +583,7 @@ void HomeActivity::render(RenderLock&&) {
   }
   if (hasFlashcards) {
     menuItems.insert(menuItems.end() - 1, "Flash cards");
-    menuIcons.insert(menuIcons.end() - 1, Text);
+    menuIcons.insert(menuIcons.end() - 1, Flashcards);
   }
 
   if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {

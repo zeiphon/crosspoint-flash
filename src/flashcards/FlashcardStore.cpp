@@ -99,12 +99,16 @@ void Settings::load() {
   if (!PersistableStoreBase::readDocFromFile(SETTINGS_FILE, doc)) return;
   const char* orient = doc["orientation"] | "portrait";
   orientation = strcmp(orient, "landscape") == 0 ? Orientation::Landscape : Orientation::Portrait;
+  cardFont = doc["card_font"] | "";
+  boldFront = doc["bold_front"] | false;
 }
 
 bool Settings::save() const {
   Storage.mkdir(DIR);
   JsonDocument doc;
   doc["orientation"] = orientation == Orientation::Landscape ? "landscape" : "portrait";
+  if (!cardFont.empty()) doc["card_font"] = cardFont;
+  doc["bold_front"] = boldFront;
   return PersistableStoreBase::writeDocToFile(SETTINGS_FILE, doc);
 }
 
@@ -216,6 +220,12 @@ bool loadQueue(QueueSummary& out) {
   }
   std::sort(out.cardIds.begin(), out.cardIds.end());
   return true;
+}
+
+bool clearQueue() {
+  if (!Storage.exists(QUEUE_FILE) || Storage.remove(QUEUE_FILE)) return true;
+  LOG_ERR("FCARD", "Failed to delete the answer queue");
+  return false;
 }
 
 bool appendAnswer(const Card& card, const uint8_t rating, const uint32_t timeTakenMs) {
