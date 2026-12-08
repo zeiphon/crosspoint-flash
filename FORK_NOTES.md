@@ -63,12 +63,20 @@ Each is meant to be a small call into `src/flashcards/`. File and line are from
    `src/components/icons/flashcards.h` by Lyra's `iconForName`
    (`src/components/themes/lyra/LyraTheme.cpp`). Classic and RoundedRaff draw
    no Home icons. Regenerate the icon with `tools/flashcards-icon/make_icon.py`.
-2. **Sleep screen.** In desk mode, take the keep-the-current-screen path in
-   `SleepActivity::onEnter` (`src/activities/boot_sleep/SleepActivity.cpp:733`),
-   which already exists for Quick Resume (`renderLastScreenSleepScreen`).
+2. **Sleep screen (done).** `Activity::sleepsOnCurrentScreen()` (`src/activities/Activity.h`),
+   read by `ActivityManager::goToSleep` and passed to `SleepActivity` as `keepScreen`, which
+   takes the Quick Resume path (`renderLastScreenSleepScreen`: the frame stays, a moon is added).
+   The study screen returns true, so it sleeps on the card instead of the sleep image. No frame
+   is saved, so wake still goes Home; desk mode will add that.
 3. **Wake routing.** One branch beside `goToReader` at the end of `setup()`
    (`src/main.cpp`, about line 940), plus the Quick Resume frame save in
    `enterDeepSleep()` (`src/main.cpp:599-616`).
+   Done so far: `SILENT_REBOOT_TARGET_FLASHCARDS` and `silentRestartToFlashcards()`
+   (`src/main.cpp`, `src/SilentRestart.h`), so leaving the sync screen reboots into the flash-card
+   list, as upstream's Wi-Fi screens reboot to give the heap back.
+5. **Protected paths (done).** `/.flashcards/settings.json` is in `SENSITIVE_FILES`
+   (`src/network/ProtectedPaths.h`), like upstream's credential stores, so web requests and
+   plugins cannot read the obfuscated key.
 4. **Updater.** Repoint `latestReleaseUrl` (`src/network/OtaUpdater.cpp:22`)
    at this fork's releases.
 
@@ -141,9 +149,11 @@ All in `src/flashcards/`:
 | `FlashcardStore` | SD files under `/.flashcards`: decks, card cache index, answer queue, settings |
 | `CardText` | Fits card text to a box: wraps, shrinks a font step at a time, ellipsis at the end |
 | `CardFont` | The card font's sizes as font steps: built-in NotoSans, or an SD `.cpfont` family |
-| `FlashcardDeckListActivity` | Home > Flash cards: decks, queue size and clear, orientation, card font |
+| `FlashcardDeckListActivity` | Home > Flash cards: decks, sync, bridge URL and key, queue size and clear, orientation, card font |
 | `FlashcardFontActivity` | Card font picker: built-in, then installed SD families |
 | `FlashcardStudyActivity` | Front, reveal, back, four grades |
+| `FlashcardBridge` | `BridgeClient`: GET and POST to `/api/v1` with the bearer key, or a GET saved to SD |
+| `FlashcardSyncActivity` | Sync now: Wi-Fi, send answers, fetch decks and cards, show a summary |
 
 Design points:
 
@@ -174,6 +184,28 @@ Design points:
   same card at the same `mod` would come back `duplicate`; the next fetch brings it back.
 - UI text is English literals in the flash-card code and the Home entry, to keep upstream
   translation files untouched.
+
+## Sync
+
+- **Settings.** `bridge_url` and `api_key_obf` in `/.flashcards/settings.json`. The key is
+  obfuscated with `ObfuscationUtils` and never logged or shown; the API key row only says Set or
+  Not set. Typing the URL and key on the device works, but a file is easier: put
+  `/flashcards-bridge.json` at the SD root (the web file manager does not open dot folders),
+  `{"url": "http://192.168.2.191", "api_key": "..."}`. Opening Flash cards imports it and
+  deletes it. A URL without a scheme gets `http://`; trailing slashes are dropped.
+- **Order.** Join Wi-Fi (upstream's picker, which joins a saved network by itself). Send the queue
+  in batches of 50. Every result status is final, so each reported id leaves the queue; unreadable
+  lines go too. A 409 `full_sync_required` keeps the queue and carries on to fetching. Then
+  `GET /decks` replaces `decks.json`, and each deck's `GET /cards/next?limit=50` replaces its
+  cache. Cache files of decks that are gone are deleted.
+- **Memory.** The bridge caps responses at 16 KB. `/cards/next` is streamed to
+  `cache/<id>.part`, then split one card at a time into `<id>.jsonl` (through `.tmp` and
+  `replaceFile`), so a card download never sits in RAM whole.
+- **Leaving.** The sync screen reboots into the flash-card list (`silentRestartToFlashcards`) when
+  it turned Wi-Fi on.
+- **Not handled yet.** `Retry-After` is not shown; a busy bridge just says to try again. A sync that
+  sends answers and then fails to fetch leaves the old cache, so those cards can be studied again;
+  the bridge answers `stale` for them.
 
 ## Testing without a bridge
 

@@ -11,6 +11,9 @@ TEST(ProtectedPaths, CredentialStoresAreSensitive) {
   EXPECT_TRUE(isSensitivePath("/.crosspoint/koreader.json"));
   EXPECT_TRUE(isSensitivePath("/.crosspoint/wifi.json.tmp"));
   EXPECT_TRUE(isSensitivePath("/.CrossPoint/WIFI.json"));
+  // fork: the flash-card settings hold the bridge API key; the rest of /.flashcards does not.
+  EXPECT_TRUE(isSensitivePath("/.flashcards/settings.json"));
+  EXPECT_FALSE(isSensitivePath("/.flashcards/decks.json"));
 }
 
 TEST(ProtectedPaths, SpellingVariantsCannotDodgeTheMatch) {

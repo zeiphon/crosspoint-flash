@@ -14,6 +14,8 @@ constexpr char CACHE_DIR[] = "/.flashcards/cache";
 constexpr char DECKS_FILE[] = "/.flashcards/decks.json";
 constexpr char QUEUE_FILE[] = "/.flashcards/queue.jsonl";
 constexpr char SETTINGS_FILE[] = "/.flashcards/settings.json";
+// At the SD root, because the web file manager does not open dot folders.
+constexpr char BRIDGE_IMPORT_FILE[] = "/flashcards-bridge.json";
 
 constexpr size_t MAX_CACHED_CARDS = 200;
 constexpr size_t MAX_QUEUED_ANSWERS = 1000;
@@ -25,11 +27,22 @@ struct Settings {
   Orientation orientation = Orientation::Portrait;
   std::string cardFont;    // an SD font family name; empty for the built-in font
   bool boldFront = false;  // draw the front of a card in the font's bold style
+  std::string bridgeUrl;   // "http://host" or "https://host", no trailing slash
+  std::string apiKey;      // plain in RAM; obfuscated on SD with the chip's MAC, never logged
+
+  bool bridgeReady() const { return !bridgeUrl.empty() && !apiKey.empty(); }
 
   // Missing or unreadable file leaves the defaults.
   void load();
   bool save() const;
 };
+
+// Trims spaces and trailing slashes from a bridge URL, and adds http:// when no scheme is given.
+std::string normalizeBridgeUrl(const std::string& url);
+
+// Reads BRIDGE_IMPORT_FILE, {"url": "...", "api_key": "..."}, into settings and saves them, then
+// deletes the file so the plain key does not stay on the card. True when something was imported.
+bool importBridgeFile(Settings& settings);
 
 struct DeckInfo {
   int64_t id = 0;
@@ -80,5 +93,27 @@ bool clearQueue();
 
 // Appends one answer in the POST /answers shape, with a new UUID v4 id. rating is 1 to 4.
 bool appendAnswer(const Card& card, uint8_t rating, uint32_t timeTakenMs);
+
+// --- Sync support (FlashcardSyncActivity) ---
+
+// Builds a POST /answers body, {"answers": [...]}, from the first `max` readable answers in the
+// queue. count is how many it holds; 0 means the queue is empty.
+bool readAnswerBatch(size_t max, std::string& body, size_t& count);
+
+// Rewrites the queue without the answers whose ids are in sortedIds, and without unreadable lines.
+bool removeAnswers(const std::vector<std::string>& sortedIds);
+
+// Replaces decks.json with a /decks response.
+bool saveDecks(const std::string& json);
+
+// Where a deck's /cards/next response is saved while it downloads.
+std::string downloadPath(int64_t deckId);
+
+// Turns the response saved at downloadPath(deckId) into the deck's cache, one card a line, and
+// deletes the download. count is the number of cards stored.
+bool storeCards(int64_t deckId, size_t& count);
+
+// Deletes the cache files of decks that are not in the list, and any leftover downloads.
+void pruneCache(const std::vector<DeckInfo>& decks);
 
 }  // namespace flashcards

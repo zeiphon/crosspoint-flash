@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <ObfuscationUtils.h>
 #include <PersistableStore.h>
 #include <esp_random.h>
 
@@ -23,6 +24,11 @@ class FileReader {
   int read() {
     if (pos == len && !fill()) return -1;
     return static_cast<uint8_t>(buf[pos++]);
+  }
+
+  int peek() {
+    if (pos == len && !fill()) return -1;
+    return static_cast<uint8_t>(buf[pos]);
   }
 
   size_t readBytes(char* out, const size_t count) {
@@ -71,6 +77,27 @@ class FileReader {
 
 std::string cachePath(const int64_t deckId) { return std::string(CACHE_DIR) + "/" + std::to_string(deckId) + ".jsonl"; }
 
+std::string trimmed(const std::string& s) {
+  constexpr char SPACE[] = " \t\r\n";
+  const size_t first = s.find_first_not_of(SPACE);
+  if (first == std::string::npos) return "";
+  return s.substr(first, s.find_last_not_of(SPACE) - first + 1);
+}
+
+// Writes text to path through a temporary file, so a failed write keeps the old file.
+bool replaceWith(const char* path, const char* tmpPath, const std::string& text) {
+  HalFile file;
+  if (!Storage.openFileForWrite("FCARD", tmpPath, file)) return false;
+  const bool written = file.write(text.data(), text.size()) == text.size();
+  file.close();
+  if (!written || !Storage.replaceFile(tmpPath, path)) {
+    Storage.remove(tmpPath);
+    LOG_ERR("FCARD", "Failed to write %s", path);
+    return false;
+  }
+  return true;
+}
+
 void appendUuid(std::string& out) {
   uint8_t b[16];
   esp_fill_random(b, sizeof(b));
@@ -101,6 +128,8 @@ void Settings::load() {
   orientation = strcmp(orient, "landscape") == 0 ? Orientation::Landscape : Orientation::Portrait;
   cardFont = doc["card_font"] | "";
   boldFront = doc["bold_front"] | false;
+  bridgeUrl = doc["bridge_url"] | "";
+  apiKey = obfuscation::deobfuscateFromBase64(doc["api_key_obf"] | "");
 }
 
 bool Settings::save() const {
@@ -109,7 +138,44 @@ bool Settings::save() const {
   doc["orientation"] = orientation == Orientation::Landscape ? "landscape" : "portrait";
   if (!cardFont.empty()) doc["card_font"] = cardFont;
   doc["bold_front"] = boldFront;
+  if (!bridgeUrl.empty()) doc["bridge_url"] = bridgeUrl;
+  if (!apiKey.empty()) doc["api_key_obf"] = obfuscation::obfuscateToBase64(apiKey);
   return PersistableStoreBase::writeDocToFile(SETTINGS_FILE, doc);
+}
+
+std::string normalizeBridgeUrl(const std::string& url) {
+  std::string out = trimmed(url);
+  while (!out.empty() && out.back() == '/') out.pop_back();
+  if (out.empty() || out.back() == ':') return "";  // nothing, or only the "http://" prefill
+  if (out.find("://") == std::string::npos) out.insert(0, "http://");
+  return out;
+}
+
+bool importBridgeFile(Settings& settings) {
+  if (!Storage.exists(BRIDGE_IMPORT_FILE)) return false;
+  JsonDocument doc;
+  const bool read = PersistableStoreBase::readDocFromFile(BRIDGE_IMPORT_FILE, doc);
+  bool changed = false;
+  if (read) {
+    const std::string url = normalizeBridgeUrl(doc["url"] | "");
+    const std::string key = trimmed(doc["api_key"] | "");
+    if (!url.empty()) {
+      settings.bridgeUrl = url;
+      changed = true;
+    }
+    if (!key.empty()) {
+      settings.apiKey = key;
+      changed = true;
+    }
+  }
+  if (changed && !settings.save()) {
+    LOG_ERR("FCARD", "Bridge settings import: save failed; keeping %s", BRIDGE_IMPORT_FILE);
+    return false;
+  }
+  // Delete it even when unreadable: it may hold a key, and a broken file would be retried forever.
+  Storage.remove(BRIDGE_IMPORT_FILE);
+  LOG_INF("FCARD", "Bridge settings import: %s", changed ? "done" : "nothing usable");
+  return changed;
 }
 
 bool loadDecks(std::vector<DeckInfo>& out) {
@@ -261,6 +327,165 @@ bool appendAnswer(const Card& card, const uint8_t rating, const uint32_t timeTak
   file.close();
   if (!written) LOG_ERR("FCARD", "Failed to append an answer");
   return written;
+}
+
+bool readAnswerBatch(const size_t max, std::string& body, size_t& count) {
+  count = 0;
+  body = "{\"answers\":[";
+  if (!Storage.exists(QUEUE_FILE)) {
+    body += "]}";
+    return true;
+  }
+  HalFile file;
+  if (!Storage.openFileForRead("FCARD", QUEUE_FILE, file)) return false;
+  FileReader reader(file);
+  JsonDocument doc;
+  std::string line;
+  while (count < max && reader.skipSpace()) {
+    if (deserializeJson(doc, reader) || !doc["id"].is<const char*>()) {
+      reader.skipLine();  // a line cut short by a power loss; removeAnswers drops it
+      continue;
+    }
+    line.clear();
+    serializeJson(doc, line);
+    if (count > 0) body += ',';
+    body += line;
+    ++count;
+  }
+  body += "]}";
+  return true;
+}
+
+bool removeAnswers(const std::vector<std::string>& sortedIds) {
+  constexpr char TMP[] = "/.flashcards/queue.tmp";
+  HalFile in;
+  if (!Storage.openFileForRead("FCARD", QUEUE_FILE, in)) return !Storage.exists(QUEUE_FILE);
+  HalFile out;
+  if (!Storage.openFileForWrite("FCARD", TMP, out)) return false;
+  FileReader reader(in);
+  JsonDocument doc;
+  std::string line;
+  size_t kept = 0;
+  bool written = true;
+  while (written && reader.skipSpace()) {
+    if (deserializeJson(doc, reader) || !doc["id"].is<const char*>()) {
+      reader.skipLine();
+      continue;
+    }
+    if (std::binary_search(sortedIds.begin(), sortedIds.end(), std::string(doc["id"].as<const char*>()))) continue;
+    line.clear();
+    serializeJson(doc, line);
+    line += '\n';
+    written = out.write(line.data(), line.size()) == line.size();
+    ++kept;
+  }
+  out.close();
+  in.close();
+  if (!written) {
+    Storage.remove(TMP);
+    LOG_ERR("FCARD", "Failed to rewrite the answer queue");
+    return false;
+  }
+  if (kept == 0) {
+    Storage.remove(TMP);
+    return clearQueue();
+  }
+  return Storage.replaceFile(TMP, QUEUE_FILE);
+}
+
+bool saveDecks(const std::string& json) {
+  Storage.mkdir(DIR);
+  return replaceWith(DECKS_FILE, "/.flashcards/decks.tmp", json);
+}
+
+std::string downloadPath(const int64_t deckId) {
+  return std::string(CACHE_DIR) + "/" + std::to_string(deckId) + ".part";
+}
+
+bool storeCards(const int64_t deckId, size_t& count) {
+  count = 0;
+  const std::string partPath = downloadPath(deckId);
+  const std::string finalPath = cachePath(deckId);
+  const std::string tmpPath = finalPath + ".tmp";
+  bool ok = false;
+  {
+    HalFile in;
+    HalFile out;
+    if (!Storage.openFileForRead("FCARD", partPath, in) || !Storage.openFileForWrite("FCARD", tmpPath, out)) {
+      Storage.remove(partPath.c_str());
+      return false;
+    }
+    FileReader reader(in);
+    // The response is {"deck_id":..,"generated_at_ms":..,"cards":[...]}. Numbers come before
+    // "cards", so its first appearance is the key.
+    static constexpr char KEY[] = "\"cards\"";
+    size_t matched = 0;
+    for (int c = reader.read(); c >= 0 && KEY[matched] != '\0'; c = reader.read()) {
+      matched = c == KEY[matched] ? matched + 1 : (c == KEY[0] ? 1 : 0);
+      if (KEY[matched] == '\0') break;
+    }
+    bool inArray = false;
+    if (KEY[matched] == '\0' && reader.skipSpace() && reader.read() == ':' && reader.skipSpace()) {
+      inArray = reader.read() == '[';
+    }
+    JsonDocument doc;
+    std::string line;
+    bool written = true;
+    bool closed = false;
+    while (inArray && written && reader.skipSpace()) {
+      if (reader.peek() == ']') {
+        closed = true;
+        break;
+      }
+      if (deserializeJson(doc, reader)) break;
+      if (count < MAX_CACHED_CARDS) {
+        line.clear();
+        serializeJson(doc, line);
+        line += '\n';
+        written = out.write(line.data(), line.size()) == line.size();
+        ++count;
+      }
+      if (!reader.skipSpace()) break;
+      const int sep = reader.read();
+      if (sep == ']') {
+        closed = true;
+        break;
+      }
+      if (sep != ',') break;
+    }
+    out.close();
+    ok = written && closed;
+    if (!ok) LOG_ERR("FCARD", "Bad /cards/next response for deck %lld", static_cast<long long>(deckId));
+  }
+  Storage.remove(partPath.c_str());
+  if (!ok || !Storage.replaceFile(tmpPath.c_str(), finalPath.c_str())) {
+    Storage.remove(tmpPath.c_str());
+    return false;
+  }
+  return true;
+}
+
+void pruneCache(const std::vector<DeckInfo>& decks) {
+  std::vector<std::string> doomed;
+  {
+    HalFile dir = Storage.open(CACHE_DIR);
+    if (!dir || !dir.isDirectory()) return;
+    char name[64];
+    for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+      if (entry.isDirectory() || entry.getName(name, sizeof(name)) == 0) continue;
+      const char* dot = strchr(name, '.');
+      bool keep = false;
+      if (dot && strcmp(dot, ".jsonl") == 0) {
+        const int64_t id = strtoll(name, nullptr, 10);
+        keep = std::any_of(decks.begin(), decks.end(), [id](const DeckInfo& d) { return d.id == id; });
+      }
+      if (!keep) doomed.push_back(std::string(CACHE_DIR) + "/" + name);
+    }
+  }
+  for (const auto& path : doomed) {
+    LOG_INF("FCARD", "Removing %s", path.c_str());
+    Storage.remove(path.c_str());
+  }
 }
 
 }  // namespace flashcards

@@ -21,6 +21,11 @@ class FlashcardDeckListActivity final : public UiListActivity {
 
   void buildItems();
   void confirmClear();
+  void editBridgeUrl();
+  void editApiKey();
+  const char* syncSubtitle() const { return settings.bridgeReady() ? nullptr : "Set the bridge URL and API key first"; }
+  const char* urlLabel() const { return settings.bridgeUrl.empty() ? "Not set" : settings.bridgeUrl.c_str(); }
+  const char* keyLabel() const { return settings.apiKey.empty() ? "Not set" : "Set"; }
   const char* orientationLabel() const {
     return settings.orientation == flashcards::Orientation::Landscape ? "Landscape" : "Portrait";
   }
@@ -34,6 +39,9 @@ class FlashcardDeckListActivity final : public UiListActivity {
   std::string queuedText;
   std::vector<freeink::ui::ListItem> items;
   const bool focusCardFont;
+  int syncRow = -1;
+  int urlRow = -1;
+  int keyRow = -1;
   int clearRow = -1;
   int orientationRow = -1;
   int fontRow = -1;

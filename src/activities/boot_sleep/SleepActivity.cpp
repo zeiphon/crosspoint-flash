@@ -734,6 +734,7 @@ void SleepActivity::onEnter() {
   Activity::onEnter();
 
   const bool renderQuickResume =
+      keepScreen ||  // fork: flash cards
       SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
       (fromTimeout &&
        SETTINGS.quickResumeSleepScreen == CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT);

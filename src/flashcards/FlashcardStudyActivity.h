@@ -18,6 +18,8 @@ class FlashcardStudyActivity final : public Activity {
   void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
+  // Sleep leaves the card on the panel instead of the sleep image.
+  bool sleepsOnCurrentScreen() const override { return true; }
 
  private:
   enum class State : uint8_t { Front, Back, Done, Error };

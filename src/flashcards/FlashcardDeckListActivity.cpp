@@ -3,11 +3,14 @@
 #include <Logging.h>
 #include <Memory.h>
 
+#include <algorithm>
 #include <memory>
 
 #include "FlashcardFontActivity.h"
 #include "FlashcardStudyActivity.h"
+#include "FlashcardSyncActivity.h"
 #include "activities/util/ConfirmationActivity.h"
+#include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 
 namespace fui = freeink::ui;
@@ -18,6 +21,7 @@ FlashcardDeckListActivity::FlashcardDeckListActivity(GfxRenderer& renderer, Mapp
 
 void FlashcardDeckListActivity::onEnter() {
   settings.load();
+  flashcards::importBridgeFile(settings);
   flashcards::loadDecks(decks);
   flashcards::QueueSummary queue;
   flashcards::loadQueue(queue);
@@ -54,8 +58,15 @@ void FlashcardDeckListActivity::buildItems() {
     items.push_back(item);
   }
 
+  fui::ListItem sync;
+  sync.sectionHeading = "Sync";
+  sync.label = "Sync now";
+  sync.subtitle = syncSubtitle();
+  syncRow = static_cast<int>(items.size());
+  sync.actionValue = static_cast<int16_t>(syncRow);
+  items.push_back(sync);
+
   fui::ListItem waiting;
-  waiting.sectionHeading = "Settings";
   waiting.label = "Answers waiting to sync";
   waiting.value = queuedText.c_str();
   waiting.enabled = false;
@@ -69,7 +80,22 @@ void FlashcardDeckListActivity::buildItems() {
   clear.actionValue = static_cast<int16_t>(clearRow);
   items.push_back(clear);
 
+  fui::ListItem url;
+  url.label = "Bridge URL";
+  url.value = urlLabel();
+  urlRow = static_cast<int>(items.size());
+  url.actionValue = static_cast<int16_t>(urlRow);
+  items.push_back(url);
+
+  fui::ListItem key;
+  key.label = "API key";
+  key.value = keyLabel();
+  keyRow = static_cast<int>(items.size());
+  key.actionValue = static_cast<int16_t>(keyRow);
+  items.push_back(key);
+
   fui::ListItem orientation;
+  orientation.sectionHeading = "Settings";
   orientation.label = "Study orientation";
   orientation.value = orientationLabel();
   orientationRow = static_cast<int>(items.size());
@@ -98,6 +124,19 @@ void FlashcardDeckListActivity::activateIndex(const int index) {
     const auto& deck = decks[index];
     activityManager.replaceActivity(
         std::make_unique<FlashcardStudyActivity>(renderer, mappedInput, deck.id, deck.name));
+    return;
+  }
+  if (index == syncRow) {
+    app.clearTapFlash();
+    activityManager.replaceActivity(std::make_unique<FlashcardSyncActivity>(renderer, mappedInput));
+    return;
+  }
+  if (index == urlRow) {
+    editBridgeUrl();
+    return;
+  }
+  if (index == keyRow) {
+    editApiKey();
     return;
   }
   if (index == weightRow) {
@@ -145,6 +184,49 @@ void FlashcardDeckListActivity::confirmClear() {
     return;
   }
   startActivityForResult(std::move(confirmation), std::move(handler));
+}
+
+void FlashcardDeckListActivity::editBridgeUrl() {
+  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, "Bridge URL",
+                                                           settings.bridgeUrl.empty() ? "http://" : settings.bridgeUrl,
+                                                           200, InputType::Url);
+  if (!keyboard) {
+    LOG_ERR("FCARD", "OOM: URL keyboard");
+    return;
+  }
+  startActivityForResult(std::move(keyboard), [this](const ActivityResult& res) {
+    if (res.isCancelled) return;
+    std::string url = flashcards::normalizeBridgeUrl(std::get<KeyboardResult>(res.data).text);
+    {
+      RenderLock lock(*this);  // the rows point into settings
+      settings.bridgeUrl = std::move(url);
+      items[urlRow].value = urlLabel();
+      items[syncRow].subtitle = syncSubtitle();
+    }
+    settings.save();
+  });
+}
+
+void FlashcardDeckListActivity::editApiKey() {
+  // Starts empty: the saved key is never shown. Copying flashcards-bridge.json to the SD card is easier.
+  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, "API key", "", 128, InputType::Text);
+  if (!keyboard) {
+    LOG_ERR("FCARD", "OOM: key keyboard");
+    return;
+  }
+  startActivityForResult(std::move(keyboard), [this](const ActivityResult& res) {
+    if (res.isCancelled) return;
+    std::string key = std::get<KeyboardResult>(res.data).text;
+    key.erase(std::remove_if(key.begin(), key.end(), [](const char c) { return c == ' '; }), key.end());
+    if (key.empty()) return;  // an empty entry keeps the old key
+    {
+      RenderLock lock(*this);
+      settings.apiKey = std::move(key);
+      items[keyRow].value = keyLabel();
+      items[syncRow].subtitle = syncSubtitle();
+    }
+    settings.save();
+  });
 }
 
 void FlashcardDeckListActivity::onBackButton() { activityManager.goHome(HomeMenuItem::FLASHCARDS); }

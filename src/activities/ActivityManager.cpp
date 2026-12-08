@@ -360,7 +360,9 @@ void ActivityManager::goToReader(std::string path, const bool allowFastInitialRe
 }
 
 void ActivityManager::goToSleep(bool fromTimeout) {
-  replaceActivity(std::make_unique<SleepActivity>(renderer, mappedInput, fromTimeout));
+  // fork: flash cards sleep on the card instead of the sleep image.
+  const bool keepScreen = currentActivity && currentActivity->sleepsOnCurrentScreen();
+  replaceActivity(std::make_unique<SleepActivity>(renderer, mappedInput, fromTimeout, keepScreen));
   if (pendingAction == PendingAction::Replace) pendingAction = PendingAction::ReplaceForSleep;
   loop();  // Important: sleep screen must be rendered immediately, the caller will go to sleep right after this returns
 }
