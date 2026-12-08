@@ -153,7 +153,8 @@ All in `src/flashcards/`:
 | `FlashcardFontActivity` | Card font picker: built-in, then installed SD families |
 | `FlashcardStudyActivity` | Front, reveal, back, four grades |
 | `FlashcardBridge` | `BridgeClient`: GET and POST to `/api/v1` with the bearer key, or a GET saved to SD |
-| `FlashcardSyncActivity` | Sync now: Wi-Fi, send answers, fetch decks and cards, show a summary |
+| `FlashcardSync` | `runSync`: send answers, fetch decks and cards; the sleep-time sync |
+| `FlashcardSyncActivity` | Sync now: Wi-Fi, progress and a summary around `runSync` |
 
 Design points:
 
@@ -201,8 +202,17 @@ Design points:
 - **Memory.** The bridge caps responses at 16 KB. `/cards/next` is streamed to
   `cache/<id>.part`, then split one card at a time into `<id>.jsonl` (through `.tmp` and
   `replaceFile`), so a card download never sits in RAM whole.
-- **Leaving.** The sync screen reboots into the flash-card list (`silentRestartToFlashcards`) when
-  it turned Wi-Fi on.
+- **Code.** `FlashcardSync` (`runSync`) does the work with no screen. `FlashcardSyncActivity` adds
+  Wi-Fi and progress; the sleep hook calls it directly.
+- **Where.** Flash cards > Sync now; the study menu (Resume, Sync now, Back to decks, Exit to Home);
+  Confirm on the "All done" screen. From the study screen, the sync returns to the same deck.
+- **Leaving.** The sync screen reboots (`silentRestartToFlashcards`) when it turned Wi-Fi on.
+  `FlashcardSyncActivity::afterRestart` then opens the deck named in `/.flashcards/resume.json`
+  (written before the restart, deleted on read), or the flash-card list.
+- **On sleep.** `syncFlashcardsOnSleep` in `src/main.cpp` runs after upstream's book sync, once the
+  sleep screen is up. It only runs when "Sync when sleeping" is on (the default), the bridge is set
+  up and `queue.jsonl` exists, and it uses upstream's `joinWifiForSleep` (saved networks in range,
+  10 s per network, skipped below 20% battery). Failures are only logged.
 - **Not handled yet.** `Retry-After` is not shown; a busy bridge just says to try again. A sync that
   sends answers and then fails to fetch leaves the old cache, so those cards can be studied again;
   the bridge answers `stale` for them.

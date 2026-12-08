@@ -11,6 +11,7 @@
 
 #include "CrossPointSettings.h"
 #include "FlashcardDeckListActivity.h"
+#include "FlashcardSyncActivity.h"
 #include "MappedInputManager.h"
 #include "fontIds.h"
 
@@ -25,7 +26,8 @@ constexpr int HINT_W_LANDSCAPE = 120;  // the label column on the right edge
 constexpr int MARGIN = 16;
 constexpr int CORNER_RADIUS = 8;
 constexpr const char* GRADE_NAMES[4] = {"Again", "Hard", "Good", "Easy"};
-constexpr const char* MENU_ITEMS[] = {"Resume", "Back to decks", "Exit to Home"};
+constexpr const char* MENU_ITEMS[] = {"Resume", "Sync now", "Back to decks", "Exit to Home"};
+enum MenuItem : int { MENU_RESUME, MENU_SYNC, MENU_DECKS, MENU_HOME };
 constexpr int MENU_COUNT = sizeof(MENU_ITEMS) / sizeof(MENU_ITEMS[0]);
 
 // The logical button the user's remapping puts on a physical slot, so a
@@ -115,6 +117,10 @@ void FlashcardStudyActivity::exitToDeckList() {
   activityManager.replaceActivity(std::make_unique<FlashcardDeckListActivity>(renderer, mappedInput));
 }
 
+void FlashcardStudyActivity::openSync() {
+  activityManager.replaceActivity(std::make_unique<FlashcardSyncActivity>(renderer, mappedInput, deckId, deckName));
+}
+
 void FlashcardStudyActivity::loop() {
   if (mappedInput.wasLongPressed(Button::Back, EXIT_HOLD_MS)) {
     exitToDeckList();
@@ -153,7 +159,11 @@ void FlashcardStudyActivity::loop() {
       break;
     case State::Done:
     case State::Error:
-      if (anyButtonReleased(mappedInput)) exitToDeckList();
+      if (settings.bridgeReady() && mappedInput.wasReleased(Button::Confirm)) {
+        openSync();
+      } else if (anyButtonReleased(mappedInput)) {
+        exitToDeckList();
+      }
       break;
   }
 }
@@ -188,10 +198,13 @@ void FlashcardStudyActivity::menuLoop() {
   }
   if (mappedInput.wasReleased(Button::Confirm)) {
     switch (menuIndex) {
-      case 0:
+      case MENU_RESUME:
         setMenuOpen(false);
         break;
-      case 1:
+      case MENU_SYNC:
+        openSync();
+        break;
+      case MENU_DECKS:
         exitToDeckList();
         break;
       default:
@@ -334,9 +347,16 @@ void FlashcardStudyActivity::render(RenderLock&&) {
       }
       renderer.drawText(UI_10_FONT_ID, area.x + (area.w - renderer.getTextWidth(UI_10_FONT_ID, waiting.c_str())) / 2,
                         lineY + 8, waiting.c_str());
-      const char* hint = "Press any button to go back";
-      renderer.drawText(SMALL_FONT_ID, area.x + (area.w - renderer.getTextWidth(SMALL_FONT_ID, hint)) / 2,
-                        lineY + 16 + renderer.getLineHeight(UI_10_FONT_ID), hint);
+      if (settings.bridgeReady()) {
+        // Confirm syncs; any other button goes back to the decks.
+        for (int slot = 0; slot < 4 && !menuOpen; ++slot) {
+          drawHint(slotRect(slot), buttonForSlot(slot) == Button::Confirm ? "Sync" : "Decks", nullptr);
+        }
+      } else {
+        const char* hint = "Press any button to go back";
+        renderer.drawText(SMALL_FONT_ID, area.x + (area.w - renderer.getTextWidth(SMALL_FONT_ID, hint)) / 2,
+                          lineY + 16 + renderer.getLineHeight(UI_10_FONT_ID), hint);
+      }
       break;
     }
   }

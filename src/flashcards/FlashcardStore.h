@@ -25,10 +25,11 @@ enum class Orientation : uint8_t { Portrait, Landscape };
 
 struct Settings {
   Orientation orientation = Orientation::Portrait;
-  std::string cardFont;    // an SD font family name; empty for the built-in font
-  bool boldFront = false;  // draw the front of a card in the font's bold style
-  std::string bridgeUrl;   // "http://host" or "https://host", no trailing slash
-  std::string apiKey;      // plain in RAM; obfuscated on SD with the chip's MAC, never logged
+  std::string cardFont;     // an SD font family name; empty for the built-in font
+  bool boldFront = false;   // draw the front of a card in the font's bold style
+  std::string bridgeUrl;    // "http://host" or "https://host", no trailing slash
+  std::string apiKey;       // plain in RAM; obfuscated on SD with the chip's MAC, never logged
+  bool syncOnSleep = true;  // sync on the way into sleep when answers are waiting
 
   bool bridgeReady() const { return !bridgeUrl.empty() && !apiKey.empty(); }
 
@@ -94,7 +95,12 @@ bool clearQueue();
 // Appends one answer in the POST /answers shape, with a new UUID v4 id. rating is 1 to 4.
 bool appendAnswer(const Card& card, uint8_t rating, uint32_t timeTakenMs);
 
-// --- Sync support (FlashcardSyncActivity) ---
+// --- Sync support (FlashcardSync) ---
+
+// The deck to reopen after the silent restart that follows a sync from the study screen.
+// takeResumeDeck reads it once and deletes it; false when there is none.
+bool setResumeDeck(int64_t deckId, const std::string& name);
+bool takeResumeDeck(int64_t& deckId, std::string& name);
 
 // Builds a POST /answers body, {"answers": [...]}, from the first `max` readable answers in the
 // queue. count is how many it holds; 0 means the queue is empty.

@@ -26,6 +26,7 @@ class FlashcardDeckListActivity final : public UiListActivity {
   const char* syncSubtitle() const { return settings.bridgeReady() ? nullptr : "Set the bridge URL and API key first"; }
   const char* urlLabel() const { return settings.bridgeUrl.empty() ? "Not set" : settings.bridgeUrl.c_str(); }
   const char* keyLabel() const { return settings.apiKey.empty() ? "Not set" : "Set"; }
+  const char* sleepSyncLabel() const { return settings.syncOnSleep ? "On" : "Off"; }
   const char* orientationLabel() const {
     return settings.orientation == flashcards::Orientation::Landscape ? "Landscape" : "Portrait";
   }
@@ -42,6 +43,7 @@ class FlashcardDeckListActivity final : public UiListActivity {
   int syncRow = -1;
   int urlRow = -1;
   int keyRow = -1;
+  int sleepSyncRow = -1;
   int clearRow = -1;
   int orientationRow = -1;
   int fontRow = -1;

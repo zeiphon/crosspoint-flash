@@ -56,7 +56,8 @@
 #include "activities/ActivityManager.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
-#include "flashcards/FlashcardDeckListActivity.h"  // fork
+#include "flashcards/FlashcardSync.h"          // fork
+#include "flashcards/FlashcardSyncActivity.h"  // fork
 #include "fontIds.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
@@ -540,6 +541,14 @@ static void syncBookOnSleep(const bool allowNetwork) {
   syncEngine::syncOnSleep();
 }
 
+// fork: sends waiting flash-card answers and refreshes the cards. Runs after the sleep screen
+// is up, like syncBookOnSleep, and shares its Wi-Fi join (skipped below 20% battery).
+static void syncFlashcardsOnSleep(const bool allowNetwork) {
+  if (!allowNetwork || !flashcards::wantsSleepSync()) return;
+  if (!joinWifiForSleep(false)) return;
+  flashcards::syncOnSleep();
+}
+
 #if FREEINK_DEVICE_PICCO
 // Charge strip along the bottom of the retained sleep screen.
 static void drawSleepChargeStrip(const bool charging, const uint16_t percent) {
@@ -620,6 +629,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   }
 
   syncBookOnSleep(bluetoothStopped);
+  syncFlashcardsOnSleep(bluetoothStopped);  // fork
 
   // Tear down WiFi so the modem power domain isn't held alive across deep sleep.
   // Wake from deep sleep is effectively a chip reset, so no state needs to survive.
@@ -947,8 +957,8 @@ void setup() {
     // Back out of the WiFi rows and the user is where they left off, not on Home.
     activityManager.goToSettings(SettingsSection::Network);
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_FLASHCARDS) {
-    // fork: back to the flash-card list after a bridge sync.
-    activityManager.replaceActivity(std::make_unique<FlashcardDeckListActivity>(renderer, mappedInputManager));
+    // fork: back to the deck being studied, or the flash-card list, after a bridge sync.
+    activityManager.replaceActivity(FlashcardSyncActivity::afterRestart(renderer, mappedInputManager));
   } else if (resume == BootResume::Silent) {
     // target == home (or reader with no open book): land on home — don't fall
     // through to the sleep-wake "resume reader" logic, which fires on stale

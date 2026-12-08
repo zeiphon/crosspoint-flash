@@ -31,6 +31,8 @@ class FlashcardStudyActivity final : public Activity {
   void loadNext();
   void grade(uint8_t rating);
   void exitToDeckList();
+  // Syncs, then comes back to this deck.
+  void openSync();
   // The side buttons open a menu over the card: resume, back to decks, Home.
   void menuLoop();
   void setMenuOpen(bool open);

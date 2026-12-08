@@ -94,6 +94,14 @@ void FlashcardDeckListActivity::buildItems() {
   key.actionValue = static_cast<int16_t>(keyRow);
   items.push_back(key);
 
+  fui::ListItem sleepSync;
+  sleepSync.label = "Sync when sleeping";
+  sleepSync.subtitle = "When answers are waiting and a saved Wi-Fi network is in range";
+  sleepSync.value = sleepSyncLabel();
+  sleepSyncRow = static_cast<int>(items.size());
+  sleepSync.actionValue = static_cast<int16_t>(sleepSyncRow);
+  items.push_back(sleepSync);
+
   fui::ListItem orientation;
   orientation.sectionHeading = "Settings";
   orientation.label = "Study orientation";
@@ -137,6 +145,13 @@ void FlashcardDeckListActivity::activateIndex(const int index) {
   }
   if (index == keyRow) {
     editApiKey();
+    return;
+  }
+  if (index == sleepSyncRow) {
+    settings.syncOnSleep = !settings.syncOnSleep;
+    settings.save();
+    items[sleepSyncRow].value = sleepSyncLabel();
+    requestUpdate();
     return;
   }
   if (index == weightRow) {
