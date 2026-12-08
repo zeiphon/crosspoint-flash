@@ -25,6 +25,7 @@
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
+#include "flashcards/FlashcardDeckListActivity.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
 
@@ -36,6 +37,7 @@ int HomeActivity::getMenuItemCount() const {
   if (slotItem() != HomeMenuItem::NONE) {
     count++;
   }
+  if (hasFlashcards) count++;
   return count;
 }
 
@@ -258,6 +260,7 @@ void HomeActivity::onEnter() {
     coverGridUi = makeUniqueNoThrow<CoverGridHomeUi>(renderer);
     if (!coverGridUi) LOG_ERR("HOME", "OOM: cover grid UI; using standard home");
   }
+  hasFlashcards = !coverGridUi;
   loadRecentBooks(coverGridUi ? CoverGridHomeUi::MAX_BOOKS : metrics.homeRecentBooksCount);
   hasContinueReading = !recentBooks.empty();
   if (coverGridUi) {
@@ -275,7 +278,8 @@ void HomeActivity::onEnter() {
   }
 
   const auto base = static_cast<int>(recentBooks.size());
-  selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
+  selectorIndex =
+      initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem(), hasFlashcards);
 
   // Trigger first update
   requestUpdate();
@@ -337,7 +341,7 @@ void HomeActivity::loop() {
       return;
     }
     const int menuIndex = selectorIndex - static_cast<int>(recentBooks.size());
-    switch (indexToMenuItem(menuIndex, slotItem())) {
+    switch (indexToMenuItem(menuIndex, slotItem(), hasFlashcards)) {
       case HomeMenuItem::FILE_BROWSER:
         onFileBrowserOpen();
         break;
@@ -352,6 +356,9 @@ void HomeActivity::loop() {
         break;
       case HomeMenuItem::FILE_TRANSFER:
         onFileTransferOpen();
+        break;
+      case HomeMenuItem::FLASHCARDS:
+        activityManager.replaceActivity(std::make_unique<FlashcardDeckListActivity>(renderer, mappedInput));
         break;
       case HomeMenuItem::SETTINGS_MENU:
         onSettingsOpen();
@@ -573,6 +580,10 @@ void HomeActivity::render(RenderLock&&) {
   if (slotItem() != HomeMenuItem::NONE) {
     menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
     menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
+  }
+  if (hasFlashcards) {
+    menuItems.insert(menuItems.end() - 1, "Flash cards");
+    menuIcons.insert(menuIcons.end() - 1, Text);
   }
 
   if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {

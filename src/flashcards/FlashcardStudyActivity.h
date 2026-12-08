@@ -1,0 +1,63 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "CardText.h"
+#include "FlashcardStore.h"
+#include "activities/Activity.h"
+
+// Studies one deck from its SD cache: front, reveal, back, one of four grades.
+// Grades go to the answer queue; nothing here touches the network.
+class FlashcardStudyActivity final : public Activity {
+ public:
+  FlashcardStudyActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, int64_t deckId, std::string deckName);
+  void onEnter() override;
+  void onExit() override;
+  void loop() override;
+  void render(RenderLock&&) override;
+
+ private:
+  enum class State : uint8_t { Front, Back, Done, Error };
+
+  struct Rect {
+    int x, y, w, h;
+  };
+
+  void loadNext();
+  void grade(uint8_t rating);
+  void exitToDeckList();
+  // The side buttons open a menu over the card: resume, back to decks, Home.
+  void menuLoop();
+  void setMenuOpen(bool open);
+  void drawMenu(const Rect& area) const;
+  // The front-button label while the menu is open: Close, Select, Up or Down.
+  const char* menuSlotLabel(int slot) const;
+  bool landscape() const { return settings.orientation == flashcards::Orientation::Landscape; }
+  // Physical front-button slot, 0 = leftmost in portrait.
+  Rect slotRect(int slot) const;
+  // Grades follow reading order: left to right in portrait, top to bottom in landscape.
+  uint8_t gradeForSlot(int slot) const { return landscape() ? 4 - slot : slot + 1; }
+  void drawHint(const Rect& r, const char* name, const char* sub) const;
+  Rect cardArea(int& statusY) const;
+
+  const int64_t deckId;
+  const std::string deckName;
+  flashcards::Settings settings;
+  std::vector<flashcards::CardRef> order;
+  size_t pos = 0;
+  size_t queued = 0;
+  flashcards::Card card;
+  State state = State::Front;
+  bool menuOpen = false;
+  int menuIndex = 0;
+  bool freshCard = false;  // the next render shows a newly loaded card
+  bool hadCards = false;
+  const char* errorText = "";
+  unsigned long shownAtMs = 0;
+  int cardsSinceFullRefresh = 0;
+  bool firstRender = true;
+  flashcards::CardText mainText;
+  flashcards::CardText promptText;
+};
