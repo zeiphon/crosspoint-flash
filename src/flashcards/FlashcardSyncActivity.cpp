@@ -31,10 +31,9 @@ FlashcardSyncActivity::FlashcardSyncActivity(GfxRenderer& renderer, MappedInputM
       resumeDeckName(std::move(resumeDeckName)) {}
 
 std::unique_ptr<Activity> FlashcardSyncActivity::afterRestart(GfxRenderer& renderer, MappedInputManager& mappedInput) {
-  int64_t deckId = 0;
-  std::string deckName;
-  if (flashcards::takeResumeDeck(deckId, deckName)) {
-    return std::make_unique<FlashcardStudyActivity>(renderer, mappedInput, deckId, std::move(deckName));
+  flashcards::ResumePoint point;
+  if (flashcards::takeResumePoint(point)) {
+    return std::make_unique<FlashcardStudyActivity>(renderer, mappedInput, point.deckId, std::move(point.deckName));
   }
   return std::make_unique<FlashcardDeckListActivity>(renderer, mappedInput);
 }
@@ -74,7 +73,12 @@ void FlashcardSyncActivity::onExit() {
 
 void FlashcardSyncActivity::leave() {
   const bool restarting = wifiStarted && WiFi.getMode() != WIFI_MODE_NULL;
-  if (resumeDeckId != 0 && restarting) flashcards::setResumeDeck(resumeDeckId, resumeDeckName);
+  if (resumeDeckId != 0 && restarting) {
+    flashcards::ResumePoint point;
+    point.deckId = resumeDeckId;
+    point.deckName = resumeDeckName;
+    flashcards::setResumePoint(point);
+  }
   if (resumeDeckId != 0 && !restarting) {
     activityManager.replaceActivity(
         std::make_unique<FlashcardStudyActivity>(renderer, mappedInput, resumeDeckId, resumeDeckName));

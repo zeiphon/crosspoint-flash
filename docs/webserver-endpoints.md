@@ -465,6 +465,43 @@ curl -X POST \
   http://crosspoint.local/api/wifi/delete
 ```
 
+## Flash-Card Settings API (fork)
+
+The settings from Home > Flash cards, stored in `/.flashcards/settings.json`.
+
+### `GET /api/flashcards`
+
+The API key is never returned, only whether one is set. `fonts` lists the card
+fonts the device offers: `""` (built-in) first, then installed SD families.
+
+```json
+{
+  "orientation": "portrait",
+  "cardFont": "",
+  "fonts": ["", "Literata"],
+  "boldFront": false,
+  "bridgeUrl": "https://bridge.example",
+  "hasApiKey": true,
+  "syncOnSleep": true,
+  "deskMode": false
+}
+```
+
+### `POST /api/flashcards`
+
+Any subset of the fields above, plus `apiKey`. Absent fields are unchanged; an
+empty `apiKey` clears the key. `bridgeUrl` is normalized as on the device
+(`http://` added when there is no scheme, trailing slashes dropped).
+`orientation` is `portrait` or `landscape`, and `cardFont` must be one of
+`fonts`. Any invalid field returns 400 and nothing is saved.
+
+```bash
+curl -X POST \
+  -H "Content-Type: application/json" \
+  -d '{"deskMode":true,"apiKey":"secret"}' \
+  http://crosspoint.local/api/flashcards
+```
+
 ## WebSocket Upload
 
 ### Port 81

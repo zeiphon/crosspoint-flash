@@ -30,6 +30,7 @@ struct Settings {
   std::string bridgeUrl;    // "http://host" or "https://host", no trailing slash
   std::string apiKey;       // plain in RAM; obfuscated on SD with the chip's MAC, never logged
   bool syncOnSleep = true;  // sync on the way into sleep when answers are waiting
+  bool deskMode = false;    // sleep after each grade; the power button wakes onto the answer
 
   bool bridgeReady() const { return !bridgeUrl.empty() && !apiKey.empty(); }
 
@@ -97,10 +98,18 @@ bool appendAnswer(const Card& card, uint8_t rating, uint32_t timeTakenMs);
 
 // --- Sync support (FlashcardSync) ---
 
-// The deck to reopen after the silent restart that follows a sync from the study screen.
-// takeResumeDeck reads it once and deletes it; false when there is none.
-bool setResumeDeck(int64_t deckId, const std::string& name);
-bool takeResumeDeck(int64_t& deckId, std::string& name);
+// Where the study screen picks up after a restart: the silent restart that follows a sync from
+// the study screen, or a wake from sleep. cardId 0 means the deck's first card.
+struct ResumePoint {
+  int64_t deckId = 0;
+  std::string deckName;
+  int64_t cardId = 0;
+  bool showBack = false;  // open on the card's answer
+};
+
+// takeResumePoint reads it once and deletes it; false when there is none.
+bool setResumePoint(const ResumePoint& point);
+bool takeResumePoint(ResumePoint& out);
 
 // Builds a POST /answers body, {"answers": [...]}, from the first `max` readable answers in the
 // queue. count is how many it holds; 0 means the queue is empty.

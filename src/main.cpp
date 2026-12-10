@@ -1211,6 +1211,12 @@ void loop() {
   const bool powerDoubleClickEnabled =
       CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
 
+  if (activityManager.wantsSleepNow()) {
+    // fork: flash-card desk mode drew the next card and sleeps on it.
+    enterDeepSleep();
+    return;
+  }
+
 #if defined(CROSSPOINT_NO_AUTO_SLEEP) && CROSSPOINT_NO_AUTO_SLEEP
   // CROSSPOINT_NO_AUTO_SLEEP=1 keeps the device awake on a test bench; the power key still sleeps it.
   const unsigned long sleepTimeoutMs = 0;

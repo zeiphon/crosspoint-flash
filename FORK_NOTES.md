@@ -14,7 +14,7 @@ Code survey done against upstream `develop` at `66873570`.
 | Mock bridge | None. Test against a locally run bridge; the bridge has its own test suite. |
 | Transport | `http://` or `https://` by URL scheme. HTTPS uses `setInsecure()`, like every other upstream client. No CA handling. |
 | Secrets | Same approach as upstream: config JSON on SD, with the API key obfuscated (`lib/Serialization/ObfuscationUtils`, tied to the chip's MAC). |
-| Desk mode | Power button wakes the device. The wake press reveals the answer. Front buttons grade, the next front is drawn, then the device sleeps. |
+| Desk mode | A flash-card setting. Power button wakes the device. The wake press reveals the answer. Front buttons grade, the next front is drawn, then the device sleeps. |
 | Orientation | Portrait or landscape, chosen in flash-card settings. Set per activity; no upstream change. |
 
 ## Bridge API (as built)
@@ -67,11 +67,15 @@ Each is meant to be a small call into `src/flashcards/`. File and line are from
    read by `ActivityManager::goToSleep` and passed to `SleepActivity` as `keepScreen`, which
    takes the Quick Resume path (`renderLastScreenSleepScreen`: the frame stays, a moon is added).
    The study screen returns true, so it sleeps on the card instead of the sleep image.
-3. **Wake routing.** One branch beside `goToReader` at the end of `setup()`
+3. **Wake routing and desk mode (done).** One branch beside `goToReader` at the end of `setup()`
    (`src/main.cpp`, about line 965): `FlashcardStudyActivity::afterWake`. The study screen's
    `prepareForSleep()` (upstream's hook, called from `enterDeepSleep()`) writes
-   `/.flashcards/resume.json`; the next non-silent boot takes (deletes) it and opens that deck.
-   Holding Back while waking goes Home, as upstream does for books. A sleep wake skips the
+   `/.flashcards/resume.json` (deck, card, and whether to open on the answer); the next
+   non-silent boot takes (deletes) it and opens that deck on that card.
+   Holding Back while waking goes Home, as upstream does for books. Desk mode's sleep after a
+   grade is `Activity::wantsSleepNow()` (`src/activities/Activity.h`, passed through
+   `ActivityManager`), checked in the main loop just before the auto-sleep timeout, which calls
+   upstream's `enterDeepSleep()`. A sleep wake skips the
    splash; the card's first paint is a HALF_REFRESH over the retained frame. Desk mode may add
    the Quick Resume frame save (`enterDeepSleep()`, `src/main.cpp:599-616`) to make it FAST.
    Also: `SILENT_REBOOT_TARGET_FLASHCARDS` and `silentRestartToFlashcards()`
@@ -80,6 +84,11 @@ Each is meant to be a small call into `src/flashcards/`. File and line are from
 5. **Protected paths (done).** `/.flashcards/settings.json` is in `SENSITIVE_FILES`
    (`src/network/ProtectedPaths.h`), like upstream's credential stores, so web requests and
    plugins cannot read the obfuscated key.
+6. **Web settings page (done).** `GET`/`POST /api/flashcards` (`handleGetFlashcardSettings`,
+   `handlePostFlashcardSettings` in `src/network/CrossPointWebServer.cpp`) and a Flash Cards card
+   in `src/network/html/SettingsPage.html`, above Wi-Fi Networks, with its own Save. All the
+   flash-card settings; the API key is write-only (blank field, "(unchanged)", Clear).
+   Documented in `docs/webserver-endpoints.md`.
 4. **Updater.** Repoint `latestReleaseUrl` (`src/network/OtaUpdater.cpp:22`)
    at this fork's releases.
 
@@ -187,6 +196,18 @@ Design points:
   a button held through the reveal never grades, and two grade buttons pressed together record
   nothing, so a brushed neighbour cannot grade.
 - The study screen sleeps after CrossPoint's own "Time to sleep" setting, like the reader.
+- Sleeping on the study screen and waking (power button) opens the same deck on the same card,
+  found by id so a sleep sync that reorders the cache does not swap it. A card no longer cached
+  starts the deck as usual.
+- **Desk mode** (flash-card setting, off by default): after a grade the next front is drawn with
+  "Power button: show answer" in place of the hints, and the device sleeps at once. The wake
+  opens on that card's answer, so the power press is the reveal. A grade that ends the deck
+  sleeps on "All done" instead; one that hits an error stays awake. Left awake on an answer, the
+  device sleeps on the usual timeout and wakes on the same answer. While studying in desk mode the
+  sleep sync waits until 10 answers are queued (`DESK_SYNC_ANSWERS`), or the deck is done, so
+  Wi-Fi is not joined after every card. A wake click needs Settings "Short Power Button Press"
+  set to Sleep; otherwise the power button must be held. No frame is saved, so the wake paints
+  with HALF_REFRESH; the Quick Resume frame might allow FAST (untested on the X4's SDK).
 - An Again card is not shown again in the same offline session. A second answer for the
   same card at the same `mod` would come back `duplicate`; the next fetch brings it back.
 - UI text is English literals in the flash-card code and the Home entry, to keep upstream
@@ -218,7 +239,8 @@ Design points:
 - **On sleep.** `syncFlashcardsOnSleep` in `src/main.cpp` runs after upstream's book sync, once the
   sleep screen is up. It only runs when "Sync when sleeping" is on (the default), the bridge is set
   up and `queue.jsonl` exists, and it uses upstream's `joinWifiForSleep` (saved networks in range,
-  10 s per network, skipped below 20% battery). Failures are only logged.
+  10 s per network, skipped below 20% battery). Failures are only logged. In desk mode it waits for
+  10 queued answers or the end of the deck (`holdSleepSync`).
 - **Not handled yet.** `Retry-After` is not shown; a busy bridge just says to try again. A sync that
   sends answers and then fails to fetch leaves the old cache, so those cards can be studied again;
   the bridge answers `stale` for them.
@@ -231,6 +253,12 @@ back, an unbreakable long word, and all three queues). Copy it to the SD card ro
 `/.flashcards/queue.jsonl` then collects one line per grade, in the `POST /answers` shape.
 To study the same cards again, use "Clear waiting answers" in the flash-card list (it
 asks first), or delete the file.
+
+## Later
+
+- **Desk mode: sleep after a short idle, not straight after each grade.** Answering several cards
+  in a row is common even at a desk. Show the next front as usual, sleep after about 30 s idle
+  (shorter than "Time to sleep"; maybe a setting), and keep waking onto the answer.
 
 ## Still to check
 

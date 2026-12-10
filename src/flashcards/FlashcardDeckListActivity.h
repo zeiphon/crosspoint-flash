@@ -32,6 +32,7 @@ class FlashcardDeckListActivity final : public UiListActivity {
   }
 
   const char* weightLabel() const { return settings.boldFront ? "Bold" : "Regular"; }
+  const char* deskLabel() const { return settings.deskMode ? "On" : "Off"; }
 
   flashcards::Settings settings;
   std::vector<flashcards::DeckInfo> decks;
@@ -48,4 +49,5 @@ class FlashcardDeckListActivity final : public UiListActivity {
   int orientationRow = -1;
   int fontRow = -1;
   int weightRow = -1;
+  int deskRow = -1;
 };

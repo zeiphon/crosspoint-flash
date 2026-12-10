@@ -51,6 +51,8 @@ class Activity {
   virtual bool isReaderActivity() const { return false; }
   // fork: true to sleep on the current screen (as Quick Resume does) instead of the sleep image.
   virtual bool sleepsOnCurrentScreen() const { return false; }
+  // fork: true once the activity has drawn what should stay up and wants deep sleep now.
+  virtual bool wantsSleepNow() const { return false; }
   virtual bool acceptsRemoteInput() const { return false; }
   // Returns true when the activity schedules its own forced refresh.
   virtual bool handleForcedRefresh() { return false; }

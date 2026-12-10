@@ -117,6 +117,7 @@ class ActivityManager {
   void popActivity();
 
   bool preventAutoSleep() const;
+  bool wantsSleepNow() const;  // fork: flash-card desk mode
   bool requiresExclusiveStorageLoop() const;
   bool isReaderActivity() const;
   // Bluetooth page turner (lib/BlePageTurner): the book in front, whether it has painted a page, and

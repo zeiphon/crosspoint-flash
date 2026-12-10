@@ -156,6 +156,10 @@ class CrossPointWebServer {
   void handlePostWifiNetwork();
   void handleDeleteWifiNetwork();
 
+  // fork: flash-card settings (/.flashcards/settings.json)
+  void handleGetFlashcardSettings() const;
+  void handlePostFlashcardSettings();
+
   // Missing or malformed JSON sends a 400 response and returns false.
   bool readJsonBody(JsonDocument& out) const;
   void sendJson(const JsonDocument& doc) const;

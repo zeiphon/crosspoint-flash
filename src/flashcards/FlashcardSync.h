@@ -30,6 +30,9 @@ SyncResult runSync(const Settings& settings, const SyncProgress& progress = null
 
 // True when sleep should sync: the setting is on, the bridge is set up and answers are waiting.
 bool wantsSleepSync();
+// Skips the sleep sync for the sleep under way: desk mode sleeps after every card, and a Wi-Fi
+// join each time would cost more battery than the answers are worth.
+void holdSleepSync();
 
 // Sync on the way into sleep: no screen, and a failure is only logged. Wi-Fi must be up.
 void syncOnSleep();

@@ -150,8 +150,14 @@ class SyncRun {
 
 SyncResult runSync(const Settings& settings, const SyncProgress& progress) { return SyncRun(settings, progress).run(); }
 
+namespace {
+bool sleepSyncHeld = false;  // every wake is a cold boot, so this never outlives one sleep
+}  // namespace
+
+void holdSleepSync() { sleepSyncHeld = true; }
+
 bool wantsSleepSync() {
-  if (!Storage.exists(QUEUE_FILE)) return false;  // removeAnswers and clearQueue delete it when empty
+  if (sleepSyncHeld || !Storage.exists(QUEUE_FILE)) return false;  // removeAnswers and clearQueue delete it when empty
   Settings settings;
   settings.load();
   return settings.syncOnSleep && settings.bridgeReady();

@@ -14,14 +14,18 @@
 // Grades go to the answer queue; nothing here touches the network.
 class FlashcardStudyActivity final : public Activity {
  public:
-  FlashcardStudyActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, int64_t deckId, std::string deckName);
+  // resumeCardId puts that card first when it is still cached; resumeShowBack opens on its answer.
+  FlashcardStudyActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, int64_t deckId, std::string deckName,
+                         int64_t resumeCardId = 0, bool resumeShowBack = false);
   void onEnter() override;
   void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
   // Sleep leaves the card on the panel instead of the sleep image.
   bool sleepsOnCurrentScreen() const override { return true; }
-  // Notes the deck so the wake after this sleep comes back to it (afterWake).
+  // Desk mode: the next card is drawn, so sleep on it.
+  bool wantsSleepNow() const override { return deskSleep; }
+  // Notes the deck, card and side so the wake after this sleep comes back to them (afterWake).
   void prepareForSleep() override;
 
   // On a wake from sleep: this deck's study screen when the device slept on it, else nullptr
@@ -54,10 +58,15 @@ class FlashcardStudyActivity final : public Activity {
   // Grades follow reading order: left to right in portrait, top to bottom in landscape.
   uint8_t gradeForSlot(int slot) const { return landscape() ? 4 - slot : slot + 1; }
   void drawHint(const Rect& r, const char* name, const char* sub) const;
+  // Desk mode, before sleeping: one line across the button hints instead of four.
+  void drawSleepHint(const char* text) const;
   Rect cardArea(int& statusY) const;
 
   const int64_t deckId;
   const std::string deckName;
+  const int64_t resumeCardId;
+  const bool resumeShowBack;
+  bool deskSleep = false;  // desk mode: the card after a grade is up; sleep now
   flashcards::Settings settings;
   std::vector<flashcards::CardRef> order;
   size_t pos = 0;

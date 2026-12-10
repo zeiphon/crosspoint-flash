@@ -49,6 +49,8 @@
 #include "WifiCredentialStore.h"
 #include "WifiPowerSaveGuard.h"
 #include "activities/RenderLock.h"
+#include "flashcards/CardFont.h"        // fork
+#include "flashcards/FlashcardStore.h"  // fork
 #include "html/FilesPageHtml.generated.h"
 #include "html/FontsPageHtml.generated.h"
 #include "html/HomePageHtml.generated.h"
@@ -361,6 +363,10 @@ class CrossPointWebServer::RouteHandler final : public RequestHandler {
         {"/api/wifi", HTTP_GET, [](S& s) { s.handleGetWifiNetworks(); }, nullptr},
         {"/api/wifi", HTTP_POST, [](S& s) { s.handlePostWifiNetwork(); }, nullptr},
         {"/api/wifi/delete", HTTP_POST, [](S& s) { s.handleDeleteWifiNetwork(); }, nullptr},
+
+        // fork: flash cards
+        {"/api/flashcards", HTTP_GET, [](S& s) { s.handleGetFlashcardSettings(); }, nullptr},
+        {"/api/flashcards", HTTP_POST, [](S& s) { s.handlePostFlashcardSettings(); }, nullptr},
     };
     for (const Route& route : ROUTES) {
       if (route.method == method && uri == route.path) return &route;
@@ -2085,6 +2091,125 @@ void CrossPointWebServer::handleDeleteWifiNetwork() {
   }
 
   LOG_DBG("WEB", "Deleted Wi-Fi network at index %d (SSID: %s)", idx, ssid->c_str());
+  server->send(200, "text/plain", "OK");
+}
+
+// ---- Flash-card settings API (fork) ----
+// The same settings as Home > Flash cards. The API key is never sent back, only whether one is set.
+
+namespace {
+// Same limits as the device's keyboards (FlashcardDeckListActivity).
+constexpr size_t FLASHCARD_URL_MAX = 200;
+constexpr size_t FLASHCARD_KEY_MAX = 128;
+
+// "" (the built-in font) first, then the SD families the device's card font picker offers.
+std::vector<std::string> flashcardFontChoices() {
+  std::vector<std::string> out;
+  out.emplace_back();
+  for (const auto& family : sdFontSystem.registry().getFamilies()) {
+    if (flashcards::CardFont::usable(family)) out.push_back(family.name);
+  }
+  return out;
+}
+}  // namespace
+
+void CrossPointWebServer::handleGetFlashcardSettings() const {
+  flashcards::Settings settings;
+  settings.load();
+
+  JsonDocument doc;
+  doc["orientation"] = settings.orientation == flashcards::Orientation::Landscape ? "landscape" : "portrait";
+  doc["cardFont"] = settings.cardFont;
+  JsonArray fonts = doc["fonts"].to<JsonArray>();
+  for (const auto& name : flashcardFontChoices()) fonts.add(name);
+  doc["boldFront"] = settings.boldFront;
+  doc["bridgeUrl"] = settings.bridgeUrl;
+  doc["hasApiKey"] = !settings.apiKey.empty();
+  doc["syncOnSleep"] = settings.syncOnSleep;
+  doc["deskMode"] = settings.deskMode;
+  if (doc.overflowed()) {
+    LOG_ERR("WEB", "OOM: flash-card settings JSON");
+    server->send(503, "application/json", "{\"error\":\"out of memory\"}");
+    return;
+  }
+  sendJson(doc);
+  LOG_DBG("WEB", "Served flash-card settings API");
+}
+
+// Any subset of the GET fields, plus "apiKey". An absent field is unchanged; an empty apiKey clears the key.
+void CrossPointWebServer::handlePostFlashcardSettings() {
+  if (!server->hasArg("plain")) {
+    server->send(400, "text/plain", "Missing JSON body");
+    return;
+  }
+  JsonDocument doc;
+  const DeserializationError err = deserializeJson(doc, server->arg("plain"));
+  if (err) {
+    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
+    return;
+  }
+
+  flashcards::Settings settings;
+  settings.load();
+
+  // Everything is checked before anything changes, so a bad field saves nothing.
+  if (!doc["orientation"].isNull()) {
+    const char* orient = doc["orientation"] | "";
+    if (strcmp(orient, "portrait") != 0 && strcmp(orient, "landscape") != 0) {
+      server->send(400, "text/plain", "Orientation must be portrait or landscape");
+      return;
+    }
+    settings.orientation =
+        strcmp(orient, "landscape") == 0 ? flashcards::Orientation::Landscape : flashcards::Orientation::Portrait;
+  }
+  if (!doc["cardFont"].isNull()) {
+    if (!doc["cardFont"].is<const char*>()) {
+      server->send(400, "text/plain", "Card font must be a string");
+      return;
+    }
+    const std::string font = doc["cardFont"].as<std::string>();
+    const auto choices = flashcardFontChoices();
+    if (std::find(choices.begin(), choices.end(), font) == choices.end()) {
+      server->send(400, "text/plain", "Card font is not installed");
+      return;
+    }
+    settings.cardFont = font;
+  }
+  if (!doc["bridgeUrl"].isNull()) {
+    if (!doc["bridgeUrl"].is<const char*>()) {
+      server->send(400, "text/plain", "Bridge URL must be a string");
+      return;
+    }
+    const std::string raw = doc["bridgeUrl"].as<std::string>();
+    if (raw.size() > FLASHCARD_URL_MAX || raw.find('\0') != std::string::npos) {
+      server->send(400, "text/plain", "Bridge URL: at most 200 characters");
+      return;
+    }
+    settings.bridgeUrl = flashcards::normalizeBridgeUrl(raw);
+  }
+  if (!doc["apiKey"].isNull()) {
+    if (!doc["apiKey"].is<const char*>()) {
+      server->send(400, "text/plain", "API key must be a string");
+      return;
+    }
+    std::string key = doc["apiKey"].as<std::string>();
+    key.erase(std::remove_if(key.begin(), key.end(), [](const char c) { return std::isspace(static_cast<uint8_t>(c)); }),
+              key.end());
+    if (key.size() > FLASHCARD_KEY_MAX || key.find('\0') != std::string::npos) {
+      server->send(400, "text/plain", "API key: at most 128 characters");
+      return;
+    }
+    settings.apiKey = std::move(key);
+  }
+  if (!doc["boldFront"].isNull()) settings.boldFront = doc["boldFront"].as<bool>();
+  if (!doc["syncOnSleep"].isNull()) settings.syncOnSleep = doc["syncOnSleep"].as<bool>();
+  if (!doc["deskMode"].isNull()) settings.deskMode = doc["deskMode"].as<bool>();
+
+  if (!settings.save()) {
+    server->send(500, "text/plain", "Failed to save flash-card settings");
+    return;
+  }
+  LOG_DBG("WEB", "Saved flash-card settings");
   server->send(200, "text/plain", "OK");
 }
 

@@ -11,6 +11,7 @@
 
 #include "CrossPointSettings.h"
 #include "FlashcardDeckListActivity.h"
+#include "FlashcardSync.h"
 #include "FlashcardSyncActivity.h"
 #include "MappedInputManager.h"
 #include "fontIds.h"
@@ -23,7 +24,9 @@ constexpr unsigned long EXIT_HOLD_MS = 1000;
 // Grade presses this soon after the answer appears are ignored: a brushed neighbour of the Show press.
 constexpr unsigned long GRADE_GUARD_MS = 400;
 constexpr int NO_GRADE = -1;
-constexpr int GRADE_CONFLICT = -2;     // two grade buttons down together: record nothing
+constexpr int GRADE_CONFLICT = -2;  // two grade buttons down together: record nothing
+// Desk mode sleeps after every card; its sleep sync waits for this many answers, or the deck's end.
+constexpr size_t DESK_SYNC_ANSWERS = 10;
 constexpr int HINT_W = 106;            // matches BaseTheme::drawButtonHints
 constexpr int HINT_H_PORTRAIT = 56;    // room for a name and an interval
 constexpr int HINT_W_LANDSCAPE = 120;  // the label column on the right edge
@@ -54,8 +57,13 @@ bool anyButtonReleased(const MappedInputManager& input) {
 }  // namespace
 
 FlashcardStudyActivity::FlashcardStudyActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                               const int64_t deckId, std::string deckName)
-    : Activity("FlashcardStudy", renderer, mappedInput), deckId(deckId), deckName(std::move(deckName)) {}
+                                               const int64_t deckId, std::string deckName, const int64_t resumeCardId,
+                                               const bool resumeShowBack)
+    : Activity("FlashcardStudy", renderer, mappedInput),
+      deckId(deckId),
+      deckName(std::move(deckName)),
+      resumeCardId(resumeCardId),
+      resumeShowBack(resumeShowBack) {}
 
 void FlashcardStudyActivity::onEnter() {
   Activity::onEnter();
@@ -77,7 +85,18 @@ void FlashcardStudyActivity::onEnter() {
   for (const auto& ref : cached) {
     if (!queue.hasCard(ref.cardId)) order.push_back(ref);
   }
+  // Back from sleep: the card that was on screen comes first, even if a sleep sync reordered the
+  // cache. Gone from the cache, it was answered elsewhere, and the deck starts as usual.
+  if (resumeCardId != 0) {
+    const auto it = std::find_if(order.begin(), order.end(),
+                                 [this](const flashcards::CardRef& ref) { return ref.cardId == resumeCardId; });
+    if (it != order.end()) std::rotate(order.begin(), it, it + 1);
+  }
   loadNext();
+  if (resumeShowBack && state == State::Front && card.cardId == resumeCardId) {
+    state = State::Back;  // desk mode: the wake press is the reveal
+    backShownAtMs = millis();
+  }
   requestUpdate();
 }
 
@@ -89,16 +108,24 @@ void FlashcardStudyActivity::onExit() {
 }
 
 void FlashcardStudyActivity::prepareForSleep() {
-  // ActivityManager holds RenderLock here; this only writes the SD card.
-  flashcards::setResumeDeck(deckId, deckName);
+  // ActivityManager holds RenderLock here; this only touches the SD card.
+  const bool onCard = state == State::Front || state == State::Back;
+  flashcards::ResumePoint point;
+  point.deckId = deckId;
+  point.deckName = deckName;
+  point.cardId = onCard ? card.cardId : 0;
+  // In desk mode a front left on screen is waiting for the power button to show its answer.
+  point.showBack = state == State::Back || (state == State::Front && settings.deskMode);
+  flashcards::setResumePoint(point);
+  if (settings.deskMode && onCard && queued < DESK_SYNC_ANSWERS) flashcards::holdSleepSync();
 }
 
 std::unique_ptr<Activity> FlashcardStudyActivity::afterWake(GfxRenderer& renderer, MappedInputManager& mappedInput) {
-  int64_t id = 0;
-  std::string name;
+  flashcards::ResumePoint point;
   // Taken (deleted) before the screen opens, so a crash while loading lands Home next time.
-  if (!flashcards::takeResumeDeck(id, name) || mappedInput.isPressed(MappedInputManager::Button::Back)) return nullptr;
-  return std::make_unique<FlashcardStudyActivity>(renderer, mappedInput, id, std::move(name));
+  if (!flashcards::takeResumePoint(point) || mappedInput.isPressed(MappedInputManager::Button::Back)) return nullptr;
+  return std::make_unique<FlashcardStudyActivity>(renderer, mappedInput, point.deckId, std::move(point.deckName),
+                                                  point.cardId, point.showBack);
 }
 
 void FlashcardStudyActivity::loadNext() {
@@ -191,10 +218,15 @@ void FlashcardStudyActivity::gradeLoop() {
     if (armedSlot != slot || !mappedInput.wasReleased(buttonForSlot(slot))) continue;
     armedSlot = NO_GRADE;
     {
-      RenderLock lock;  // grade() replaces the card render() may be drawing
+      RenderLock lock;  // grade() replaces the card render() may be drawing; render() reads deskSleep
       grade(gradeForSlot(slot));
+      deskSleep = settings.deskMode && (state == State::Front || state == State::Done);
     }
-    requestUpdate();
+    if (deskSleep) {
+      requestUpdateAndWait();  // the panel shows the next card before wantsSleepNow() sleeps on it
+    } else {
+      requestUpdate();
+    }
     return;
   }
   if (armedSlot == GRADE_CONFLICT) {
@@ -326,6 +358,24 @@ void FlashcardStudyActivity::drawHint(const Rect& r, const char* name, const cha
   }
 }
 
+void FlashcardStudyActivity::drawSleepHint(const char* text) const {
+  // The band the four hints take up: along the bottom in portrait, down the right in landscape.
+  const Rect first = slotRect(0);
+  const Rect last = slotRect(3);
+  const int x = std::min(first.x, last.x);
+  const int y = std::min(first.y, last.y);
+  const int w = std::max(first.x + first.w, last.x + last.w) - x;
+  const int h = std::max(first.y + first.h, last.y + last.h) - y;
+  const int lineH = renderer.getLineHeight(UI_10_FONT_ID);
+  const auto lines = renderer.wrappedText(UI_10_FONT_ID, text, w - 16, 3);
+  int lineY = y + (h - lineH * static_cast<int>(lines.size())) / 2;
+  for (const auto& line : lines) {
+    renderer.drawText(UI_10_FONT_ID, x + (w - renderer.getTextWidth(UI_10_FONT_ID, line.c_str())) / 2, lineY,
+                      line.c_str());
+    lineY += lineH;
+  }
+}
+
 void FlashcardStudyActivity::render(RenderLock&&) {
   renderer.clearScreen();
   int statusY = 0;
@@ -345,7 +395,9 @@ void FlashcardStudyActivity::render(RenderLock&&) {
       mainText.layout(renderer, card.front.empty() ? "(empty)" : card.front, area.w, area.h, cardFont.largeSteps(),
                       settings.boldFront ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
       mainText.draw(renderer, area.x, area.y, area.w, area.h);
-      if (!menuOpen) {
+      if (deskSleep) {
+        drawSleepHint("Power button: show answer");
+      } else if (!menuOpen) {
         for (int slot = 0; slot < 4; ++slot) drawHint(slotRect(slot), "Show", nullptr);
       }
       break;
@@ -384,7 +436,9 @@ void FlashcardStudyActivity::render(RenderLock&&) {
       }
       renderer.drawText(UI_10_FONT_ID, area.x + (area.w - renderer.getTextWidth(UI_10_FONT_ID, waiting.c_str())) / 2,
                         lineY + 8, waiting.c_str());
-      if (settings.bridgeReady()) {
+      if (deskSleep) {
+        drawSleepHint("Power button: wake");  // the sleep sync may bring more cards
+      } else if (settings.bridgeReady()) {
         // Confirm syncs; any other button goes back to the decks.
         for (int slot = 0; slot < 4 && !menuOpen; ++slot) {
           drawHint(slotRect(slot), buttonForSlot(slot) == Button::Confirm ? "Sync" : "Decks", nullptr);

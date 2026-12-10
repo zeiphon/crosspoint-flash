@@ -420,6 +420,9 @@ void ActivityManager::popActivity() {
 
 bool ActivityManager::preventAutoSleep() const { return currentActivity && currentActivity->preventAutoSleep(); }
 
+// fork: flash-card desk mode.
+bool ActivityManager::wantsSleepNow() const { return currentActivity && currentActivity->wantsSleepNow(); }
+
 bool ActivityManager::requiresExclusiveStorageLoop() const {
   return currentActivity && currentActivity->requiresExclusiveStorageLoop();
 }

@@ -131,6 +131,7 @@ void Settings::load() {
   bridgeUrl = doc["bridge_url"] | "";
   apiKey = obfuscation::deobfuscateFromBase64(doc["api_key_obf"] | "");
   syncOnSleep = doc["sync_on_sleep"] | true;
+  deskMode = doc["desk_mode"] | false;
 }
 
 bool Settings::save() const {
@@ -142,6 +143,7 @@ bool Settings::save() const {
   if (!bridgeUrl.empty()) doc["bridge_url"] = bridgeUrl;
   if (!apiKey.empty()) doc["api_key_obf"] = obfuscation::obfuscateToBase64(apiKey);
   doc["sync_on_sleep"] = syncOnSleep;
+  doc["desk_mode"] = deskMode;
   return PersistableStoreBase::writeDocToFile(SETTINGS_FILE, doc);
 }
 
@@ -333,21 +335,25 @@ bool appendAnswer(const Card& card, const uint8_t rating, const uint32_t timeTak
 
 constexpr char RESUME_FILE[] = "/.flashcards/resume.json";
 
-bool setResumeDeck(const int64_t deckId, const std::string& name) {
+bool setResumePoint(const ResumePoint& point) {
   Storage.mkdir(DIR);
   JsonDocument doc;
-  doc["deck_id"] = deckId;
-  doc["name"] = name;
+  doc["deck_id"] = point.deckId;
+  doc["name"] = point.deckName;
+  if (point.cardId != 0) doc["card_id"] = point.cardId;
+  if (point.showBack) doc["show_back"] = true;
   return PersistableStoreBase::writeDocToFile(RESUME_FILE, doc);
 }
 
-bool takeResumeDeck(int64_t& deckId, std::string& name) {
+bool takeResumePoint(ResumePoint& out) {
   JsonDocument doc;
   if (!PersistableStoreBase::readDocFromFile(RESUME_FILE, doc)) return false;
   Storage.remove(RESUME_FILE);
-  deckId = doc["deck_id"] | static_cast<int64_t>(0);
-  name = doc["name"] | "";
-  return deckId != 0;
+  out.deckId = doc["deck_id"] | static_cast<int64_t>(0);
+  out.deckName = doc["name"] | "";
+  out.cardId = doc["card_id"] | static_cast<int64_t>(0);
+  out.showBack = doc["show_back"] | false;
+  return out.deckId != 0;
 }
 
 bool readAnswerBatch(const size_t max, std::string& body, size_t& count) {

@@ -102,8 +102,16 @@ void FlashcardDeckListActivity::buildItems() {
   sleepSync.actionValue = static_cast<int16_t>(sleepSyncRow);
   items.push_back(sleepSync);
 
+  fui::ListItem desk;
+  desk.sectionHeading = "Settings";
+  desk.label = "Desk mode";
+  desk.subtitle = "Sleep after each answer; the power button wakes onto the next answer";
+  desk.value = deskLabel();
+  deskRow = static_cast<int>(items.size());
+  desk.actionValue = static_cast<int16_t>(deskRow);
+  items.push_back(desk);
+
   fui::ListItem orientation;
-  orientation.sectionHeading = "Settings";
   orientation.label = "Study orientation";
   orientation.value = orientationLabel();
   orientationRow = static_cast<int>(items.size());
@@ -151,6 +159,13 @@ void FlashcardDeckListActivity::activateIndex(const int index) {
     settings.syncOnSleep = !settings.syncOnSleep;
     settings.save();
     items[sleepSyncRow].value = sleepSyncLabel();
+    requestUpdate();
+    return;
+  }
+  if (index == deskRow) {
+    settings.deskMode = !settings.deskMode;
+    settings.save();
+    items[deskRow].value = deskLabel();
     requestUpdate();
     return;
   }

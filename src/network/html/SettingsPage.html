@@ -50,6 +50,7 @@
     <button class="save-btn" id="saveBtn" onclick="saveSettings()">Save Settings</button>
   </div>
 
+  <div id="flashcards-container"></div>
   <div id="wifi-container"></div>
   <div id="opds-container"></div>
 
@@ -690,11 +691,141 @@
     }
   }
 
+  // --- Flash Cards (fork) ---
+  // The settings from Home > Flash cards, via /api/flashcards. The API key is never
+  // sent to the page; the field stays blank and only a typed or cleared key is saved.
+  let flashcardSettings = null;
+
+  function renderFlashcardToggle(id, checked) {
+    return '<label class="toggle-switch">' +
+      '<input type="checkbox" id="' + id + '"' + (checked ? ' checked' : '') + '>' +
+      '<span class="toggle-slider"></span></label>';
+  }
+
+  function renderFlashcardRow(label, control, hint) {
+    return '<div class="setting-row">' +
+      '<span class="setting-name">' + label +
+        (hint ? '<br><small style="color:var(--label-color);">' + hint + '</small>' : '') + '</span>' +
+      '<span class="setting-control">' + control + '</span>' +
+    '</div>';
+  }
+
+  function renderFlashcardsSection(loadFailed) {
+    const container = document.getElementById('flashcards-container');
+    let html = '<div class="card"><h2>Flash Cards</h2>';
+    if (loadFailed || !flashcardSettings) {
+      container.innerHTML = html +
+        '<p style="color:var(--danger-color);text-align:center;">Failed to load flash-card settings</p></div>';
+      return;
+    }
+    const fc = flashcardSettings;
+
+    let fonts = '';
+    const choices = fc.fonts.slice();
+    if (!choices.includes(fc.cardFont)) choices.push(fc.cardFont);  // set, but no longer installed
+    choices.forEach(function(name) {
+      const label = name === '' ? 'Built-in (Noto Sans)'
+        : name + (fc.fonts.includes(name) ? '' : ' (not installed)');
+      fonts += '<option value="' + escapeHtml(name) + '"' + (name === fc.cardFont ? ' selected' : '') + '>' +
+        escapeHtml(label) + '</option>';
+    });
+
+    html += '<div class="item-box" id="flashcards-box" oninput="enableItemSave(this)" onchange="enableItemSave(this)">' +
+      '<h3 style="margin:0 0 8px;">Sync</h3>' +
+      renderFlashcardRow('Bridge URL',
+        '<input type="text" id="fc-url" value="' + escapeHtml(fc.bridgeUrl || '') + '" placeholder="http://host:port">',
+        'http:// is added when no scheme is given') +
+      renderFlashcardRow('API key',
+        '<input type="password" id="fc-key" placeholder="' + (fc.hasApiKey ? '(unchanged)' : '(not set)') + '"' +
+          ' autocomplete="off">' +
+          (fc.hasApiKey ? ' <button class="btn-small btn-delete" type="button" onclick="clearFlashcardKey()">Clear</button>' : '')) +
+      renderFlashcardRow('Sync when sleeping', renderFlashcardToggle('fc-sleep-sync', fc.syncOnSleep),
+        'When answers are waiting and a saved Wi-Fi network is in range') +
+      '<h3 style="margin:16px 0 8px;">Study</h3>' +
+      renderFlashcardRow('Desk mode', renderFlashcardToggle('fc-desk', fc.deskMode),
+        'Sleep after each answer; the power button wakes onto the next answer') +
+      renderFlashcardRow('Study orientation',
+        '<select id="fc-orientation">' +
+          '<option value="portrait"' + (fc.orientation === 'portrait' ? ' selected' : '') + '>Portrait</option>' +
+          '<option value="landscape"' + (fc.orientation === 'landscape' ? ' selected' : '') + '>Landscape</option>' +
+        '</select>') +
+      renderFlashcardRow('Card font', '<select id="fc-font">' + fonts + '</select>',
+        '.cpfont families with a 12 pt or larger size') +
+      renderFlashcardRow('Front text',
+        '<select id="fc-bold">' +
+          '<option value="0"' + (fc.boldFront ? '' : ' selected') + '>Regular</option>' +
+          '<option value="1"' + (fc.boldFront ? ' selected' : '') + '>Bold</option>' +
+        '</select>') +
+      '<div class="item-actions">' +
+        '<button class="btn-small btn-save-server" onclick="saveFlashcardSettings()" disabled>Save</button>' +
+      '</div>' +
+    '</div></div>';
+    container.innerHTML = html;
+  }
+
+  function clearFlashcardKey() {
+    const el = document.getElementById('fc-key');
+    el.value = '';
+    el.placeholder = '(will be cleared)';
+    el.dataset.cleared = 'true';
+    enableItemSave(document.getElementById('flashcards-box'));
+  }
+
+  async function loadFlashcardSettings() {
+    try {
+      const resp = await fetch('/api/flashcards');
+      if (!resp.ok) throw new Error('Failed to load');
+      flashcardSettings = await resp.json();
+      renderFlashcardsSection();
+    } catch (e) {
+      console.error('Flash-card settings load error:', e);
+      renderFlashcardsSection(true);
+    }
+  }
+
+  async function saveFlashcardSettings() {
+    const fc = flashcardSettings;
+    const changes = {};
+    const url = document.getElementById('fc-url').value.trim();
+    if (url !== (fc.bridgeUrl || '')) changes.bridgeUrl = url;
+    const keyEl = document.getElementById('fc-key');
+    if (keyEl.value.trim()) changes.apiKey = keyEl.value;
+    else if (keyEl.dataset.cleared) changes.apiKey = '';
+    const sleepSync = document.getElementById('fc-sleep-sync').checked;
+    if (sleepSync !== fc.syncOnSleep) changes.syncOnSleep = sleepSync;
+    const desk = document.getElementById('fc-desk').checked;
+    if (desk !== fc.deskMode) changes.deskMode = desk;
+    const orientation = document.getElementById('fc-orientation').value;
+    if (orientation !== fc.orientation) changes.orientation = orientation;
+    const font = document.getElementById('fc-font').value;
+    if (font !== fc.cardFont) changes.cardFont = font;
+    const bold = document.getElementById('fc-bold').value === '1';
+    if (bold !== fc.boldFront) changes.boldFront = bold;
+
+    if (Object.keys(changes).length === 0) {
+      showWebToast('No changes to save.', false);
+      return;
+    }
+    try {
+      const resp = await fetch('/api/flashcards', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(changes)
+      });
+      if (!resp.ok) throw new Error(await resp.text());
+      showWebToast('Flash-card settings saved!', false);
+      await loadFlashcardSettings();  // shows the URL as the device stored it
+    } catch (e) {
+      showWebToast('Error: ' + e.message, true);
+    }
+  }
+
   // Sequential, not concurrent: the device's web server handles one client
   // connection at a time, and simultaneous fetches on page load can
   // stall long enough inside a single response to trip the firmware watchdog.
   (async () => {
     await loadSettings();
+    await loadFlashcardSettings();
     await loadWifiNetworks();
     await loadOpdsServers();
   })();
