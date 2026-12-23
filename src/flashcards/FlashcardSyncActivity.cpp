@@ -25,10 +25,8 @@ std::string plural(const size_t n, const char* one, const char* many) {
 }  // namespace
 
 FlashcardSyncActivity::FlashcardSyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                             const int64_t resumeDeckId, std::string resumeDeckName)
-    : Activity("FlashcardSync", renderer, mappedInput),
-      resumeDeckId(resumeDeckId),
-      resumeDeckName(std::move(resumeDeckName)) {}
+                                             const int64_t deckId, std::string deckName)
+    : Activity("FlashcardSync", renderer, mappedInput), studyDeckId(deckId), studyDeckName(std::move(deckName)) {}
 
 std::unique_ptr<Activity> FlashcardSyncActivity::afterRestart(GfxRenderer& renderer, MappedInputManager& mappedInput) {
   flashcards::ResumePoint point;
@@ -55,7 +53,8 @@ void FlashcardSyncActivity::onEnter() {
   startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
                          [this](const ActivityResult& result) {
                            if (result.isCancelled) {
-                             leave();
+                             // show() has not run, so studyDeckId is still the deck the sync came from.
+                             leave(studyDeckId != 0);
                              return;
                            }
                            state = State::Running;
@@ -71,17 +70,17 @@ void FlashcardSyncActivity::onExit() {
   }
 }
 
-void FlashcardSyncActivity::leave() {
+void FlashcardSyncActivity::leave(const bool study) {
   const bool restarting = wifiStarted && WiFi.getMode() != WIFI_MODE_NULL;
-  if (resumeDeckId != 0 && restarting) {
+  if (study && restarting) {
     flashcards::ResumePoint point;
-    point.deckId = resumeDeckId;
-    point.deckName = resumeDeckName;
+    point.deckId = studyDeckId;
+    point.deckName = studyDeckName;
     flashcards::setResumePoint(point);
   }
-  if (resumeDeckId != 0 && !restarting) {
+  if (study && !restarting) {
     activityManager.replaceActivity(
-        std::make_unique<FlashcardStudyActivity>(renderer, mappedInput, resumeDeckId, resumeDeckName));
+        std::make_unique<FlashcardStudyActivity>(renderer, mappedInput, studyDeckId, studyDeckName));
   } else {
     activityManager.replaceActivity(std::make_unique<FlashcardDeckListActivity>(renderer, mappedInput));
   }
@@ -92,18 +91,33 @@ void FlashcardSyncActivity::loop() {
     run();
     return;
   }
+  // Leaves on the release of a press seen here. A release left over from the Wi-Fi screen's
+  // save prompt (it acts on press) is ignored, and the next screen never gets this one.
   if (state == State::Done || state == State::Failed) {
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
-        mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
-      leave();
+    using Button = MappedInputManager::Button;
+    if (mappedInput.wasPressed(Button::Back)) {
+      armed = Armed::Decks;
+    } else if (studyDeckId != 0 && mappedInput.wasPressed(Button::Confirm)) {
+      armed = Armed::Study;
+    }
+    if (armed == Armed::Decks && mappedInput.wasReleased(Button::Back)) {
+      leave(false);
+    } else if (armed == Armed::Study && mappedInput.wasReleased(Button::Confirm)) {
+      leave(true);
     }
   }
 }
 
 void FlashcardSyncActivity::show(const State newState, const char* newTitle, std::string newDetail,
                                  std::vector<std::string> newLines) {
+  flashcards::DeckInfo deck;
+  const bool pickDeck = studyDeckId == 0 && flashcards::pickStudyDeck(deck);
   {
     RenderLock lock(*this);  // render() reads all of these
+    if (pickDeck) {
+      studyDeckId = deck.id;
+      studyDeckName = std::move(deck.name);
+    }
     state = newState;
     title = newTitle;
     detail = std::move(newDetail);
@@ -166,8 +180,7 @@ void FlashcardSyncActivity::render(RenderLock&&) {
   for (const auto& line : lines) drawWrapped(line);
 
   if (state == State::Done || state == State::Failed) {
-    const char* back = resumeDeckId != 0 ? "Study" : "Back";
-    const auto labels = mappedInput.mapLabels(back, "OK", "", "");
+    const auto labels = mappedInput.mapLabels("Decks", studyDeckId != 0 ? "Study" : "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   }
   renderer.displayBuffer();

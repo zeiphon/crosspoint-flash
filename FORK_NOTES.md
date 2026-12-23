@@ -29,13 +29,16 @@ are JSON integers (Anki ids fit in int64).
 | `GET /status` | `server_time_ms`, `sync_state` (`ok`, `syncing`, `error`, `full_sync_required`), `last_sync_ms`, `pending_answers`, `due{new,learning,review}` |
 | `GET /decks` | `{"decks": [{"id", "name", "due"{...}}]}` |
 | `GET /cards/next?deck_id=&limit=` | `deck_id`, `generated_at_ms`, `cards[]` of `card_id`, `note_id`, `mod`, `queue`, `front`, `back`, `has_media`, `truncated`, `next_intervals{again,hard,good,easy}`. `limit` is 1 to 50, default 10. No `deck_id` means the default deck. |
-| `POST /answers` | Body `{"answers": [{"id", "card_id", "card_mod", "rating", "answered_at_ms", "time_taken_ms"}]}`, at most 100 (`max_batch_size`). Returns `{"results": [{"id", "status"}], "sync_queued"}`. |
+| `POST /answers` | Body `{"answers": [{"id", "card_id", "card_mod", "rating" or "action", "answered_at_ms", "time_taken_ms"}]}`, at most 100 (`max_batch_size`). Returns `{"results": [{"id", "status"}], "sync_queued"}`. |
 | `POST /sync` | 202 `{"sync_queued": true}`, or 429 with `Retry-After` |
 
 Answer rules:
 
 - `id` is a UUID string made once, when the grade is made. A retry reuses it.
 - `rating` is 1 Again, 2 Hard, 3 Good, 4 Easy.
+- `"action": "suspend"` in place of `rating` suspends the card in Anki. It follows the same
+  rules: queued with the grades, `stale` if the card changed, `duplicate` on a retry. A bridge
+  older than this action answers `invalid`, and the suspension is lost.
 - `answered_at_ms` must be greater than 0, or the answer is `invalid` and lost.
   Use `time()` from `lib/TrustedTime`, which always has a floor kept in NVS.
 - `time_taken_ms` is 0 to 3,600,000. Cap it on the device at 60,000.
@@ -163,7 +166,7 @@ All in `src/flashcards/`:
 | `CardFont` | The card font's sizes as font steps: built-in NotoSans, or an SD `.cpfont` family |
 | `FlashcardDeckListActivity` | Home > Flash cards: decks, sync, bridge URL and key, queue size and clear, orientation, card font |
 | `FlashcardFontActivity` | Card font picker: built-in, then installed SD families |
-| `FlashcardStudyActivity` | Front, reveal, back, four grades |
+| `FlashcardStudyActivity` | Front, reveal, back, four grades; a menu with Suspend card |
 | `FlashcardBridge` | `BridgeClient`: GET and POST to `/api/v1` with the bearer key, or a GET saved to SD |
 | `FlashcardSync` | `runSync`: send answers, fetch decks and cards; the sleep-time sync |
 | `FlashcardSyncActivity` | Sync now: Wi-Fi, progress and a summary around `runSync` |
@@ -188,9 +191,11 @@ Design points:
 - Grades follow screen reading order: left to right in portrait, top to bottom in landscape.
   Each physical slot is mapped through the user's front-button remapping, so a grade always
   follows the label drawn beside its button.
-- Either side button opens a menu over the card (Resume, Back to decks, Exit to Home), on
-  the front or the back. In the menu the front buttons are Close, Select, Up and Down, Up being
-  the one first in reading order; the side buttons also move. A 1 s hold on Back leaves for
+- Either side button opens a menu over the card (Resume, Suspend card, Sync now, Back to decks,
+  Exit to Home), on the front or the back. Suspend card asks first (Cancel is the default), then
+  queues the suspension like a grade and shows the next card. It does not start a desk-mode
+  sleep. In the menu the front buttons are Close, Select, Up and Down, Up being the one first in
+  reading order; the side buttons also move. A 1 s hold on Back leaves for
   the deck list from anywhere. Front buttons reveal on the front and grade on the back.
   A grade counts on release, only for a press made at least 400 ms after the answer appears;
   a button held through the reveal never grades, and two grade buttons pressed together record
@@ -231,8 +236,18 @@ Design points:
   `replaceFile`), so a card download never sits in RAM whole.
 - **Code.** `FlashcardSync` (`runSync`) does the work with no screen. `FlashcardSyncActivity` adds
   Wi-Fi and progress; the sleep hook calls it directly.
-- **Where.** Flash cards > Sync now; the study menu (Resume, Sync now, Back to decks, Exit to Home);
-  Confirm on the "All done" screen. From the study screen, the sync returns to the same deck.
+- **Where.** Flash cards > Sync now; the study menu (Resume, Suspend card, Sync now, Back to decks,
+  Exit to Home); Confirm on the "All done" screen.
+- **Finished.** Back is "Decks" (the flash-card list) and Confirm is "Study". Each acts on the
+  release of a press made on this screen, so a release left over from the Wi-Fi save prompt is
+  ignored and the next screen gets no release.
+  When the sync started in a deck, Study opens that deck. When it started from the flash-card
+  list, Study opens the last deck studied if it has cached cards, else the first deck that has
+  some (`pickStudyDeck`). With no cached cards, Confirm has no label and does nothing. Backing out
+  of the Wi-Fi picker returns to where the sync started.
+- **Last deck.** The study screen writes the deck it opens to `/.flashcards/last_deck.json`
+  (`saveLastDeck`), only when it changes. It is not in `settings.json`, so this automatic write
+  can never rewrite the bridge URL or key.
 - **Leaving.** The sync screen reboots (`silentRestartToFlashcards`) when it turned Wi-Fi on.
   `FlashcardSyncActivity::afterRestart` then opens the deck named in `/.flashcards/resume.json`
   (written before the restart, deleted on read), or the flash-card list.
@@ -250,7 +265,7 @@ Design points:
 `tools/flashcards-fixture/make_fixture.py <dir>` writes a `.flashcards` folder with two
 decks (24 and 4 cards: accents and ñ, a long multi-line back, an empty front, an empty-looking
 back, an unbreakable long word, and all three queues). Copy it to the SD card root.
-`/.flashcards/queue.jsonl` then collects one line per grade, in the `POST /answers` shape.
+`/.flashcards/queue.jsonl` then collects one line per grade or suspension, in the `POST /answers` shape.
 To study the same cards again, use "Clear waiting answers" in the flash-card list (it
 asks first), or delete the file.
 

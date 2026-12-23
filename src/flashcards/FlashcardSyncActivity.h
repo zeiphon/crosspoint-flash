@@ -9,14 +9,15 @@
 #include "activities/Activity.h"
 
 // Flash cards > Sync now, also opened from the study screen. Joins Wi-Fi and runs
-// flashcards::runSync with progress on screen. Leaving goes back to the deck being
-// studied, or the flash-card list; when this screen turned Wi-Fi on, it gets there
-// through a silent restart, as upstream's Wi-Fi screens do, to give the heap back.
+// flashcards::runSync with progress on screen. When it finishes, Back goes to the
+// flash-card list and Confirm studies a deck; when this screen turned Wi-Fi on, it gets
+// there through a silent restart, as upstream's Wi-Fi screens do, to give the heap back.
 class FlashcardSyncActivity final : public Activity {
  public:
-  // A non-zero resumeDeckId returns to studying that deck afterwards.
-  FlashcardSyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, int64_t resumeDeckId = 0,
-                        std::string resumeDeckName = "");
+  // deckId is the deck the sync was started from, if any: "Study" opens it, and a cancelled
+  // Wi-Fi join returns to it. Without one, "Study" opens flashcards::pickStudyDeck's choice.
+  FlashcardSyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, int64_t deckId = 0,
+                        std::string deckName = "");
   void onEnter() override;
   void onExit() override;
   void loop() override;
@@ -29,14 +30,18 @@ class FlashcardSyncActivity final : public Activity {
 
  private:
   enum class State : uint8_t { Wifi, Running, Done, Failed };
+  enum class Armed : uint8_t { None, Decks, Study };  // the button pressed on the finished screen
 
   void run();
+  // Shows the finished sync (Done or Failed) and, when no deck was given, picks the one "Study" opens.
   void show(State newState, const char* newTitle, std::string newDetail, std::vector<std::string> newLines = {});
-  void leave();
+  // Goes to the study screen of studyDeckId when study is set, else to the flash-card list.
+  void leave(bool study);
 
-  const int64_t resumeDeckId;
-  const std::string resumeDeckName;
+  int64_t studyDeckId;  // 0: no deck to study, so Confirm does nothing
+  std::string studyDeckName;
   State state = State::Wifi;
+  Armed armed = Armed::None;
   bool wifiStarted = false;
   flashcards::Settings settings;
   const char* title = "Connecting";

@@ -57,6 +57,15 @@ struct DeckInfo {
 // Reads decks.json (the last /decks response). False when it is missing or unreadable.
 bool loadDecks(std::vector<DeckInfo>& out);
 
+// The deck last opened for study; 0 when none is saved. It has its own file so that this
+// automatic write never rewrites settings.json, which holds the API key.
+int64_t loadLastDeck();
+bool saveLastDeck(int64_t deckId);
+
+// The deck "Study" opens after a sync: the last deck studied if it has cached cards, else the
+// first deck that has some. False when no deck has any.
+bool pickStudyDeck(DeckInfo& out);
+
 // One cached card as a position in its deck's cache file; the text stays on SD.
 struct CardRef {
   int64_t cardId = 0;
@@ -93,7 +102,11 @@ bool loadQueue(QueueSummary& out);
 // Deletes the queue and every answer in it. A missing file counts as cleared.
 bool clearQueue();
 
-// Appends one answer in the POST /answers shape, with a new UUID v4 id. rating is 1 to 4.
+// In place of a rating: asks the bridge to suspend the card in Anki.
+constexpr uint8_t SUSPEND = 0;
+
+// Appends one answer in the POST /answers shape, with a new UUID v4 id. rating is 1 to 4, or
+// SUSPEND, which is sent as "action":"suspend" instead of a rating.
 bool appendAnswer(const Card& card, uint8_t rating, uint32_t timeTakenMs);
 
 // --- Sync support (FlashcardSync) ---

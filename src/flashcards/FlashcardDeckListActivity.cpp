@@ -208,7 +208,7 @@ void FlashcardDeckListActivity::confirmClear() {
     requestUpdate();
   };
   auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(
-      renderer, mappedInput, heading, "These grades have not reached Anki yet. They will be lost.", "Cancel", "Clear");
+      renderer, mappedInput, heading, "These answers have not reached Anki yet. They will be lost.", "Cancel", "Clear");
   if (!confirmation) {
     LOG_ERR("FCARD", "OOM: clear confirmation");
     return;

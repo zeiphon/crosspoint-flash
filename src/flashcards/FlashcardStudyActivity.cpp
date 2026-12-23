@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
+#include <Logging.h>
+#include <Memory.h>
 
 #include <algorithm>
 #include <array>
@@ -14,6 +16,7 @@
 #include "FlashcardSync.h"
 #include "FlashcardSyncActivity.h"
 #include "MappedInputManager.h"
+#include "activities/util/ConfirmationActivity.h"
 #include "fontIds.h"
 
 namespace {
@@ -33,8 +36,8 @@ constexpr int HINT_W_LANDSCAPE = 120;  // the label column on the right edge
 constexpr int MARGIN = 16;
 constexpr int CORNER_RADIUS = 8;
 constexpr const char* GRADE_NAMES[4] = {"Again", "Hard", "Good", "Easy"};
-constexpr const char* MENU_ITEMS[] = {"Resume", "Sync now", "Back to decks", "Exit to Home"};
-enum MenuItem : int { MENU_RESUME, MENU_SYNC, MENU_DECKS, MENU_HOME };
+constexpr const char* MENU_ITEMS[] = {"Resume", "Suspend card", "Sync now", "Back to decks", "Exit to Home"};
+enum MenuItem : int { MENU_RESUME, MENU_SUSPEND, MENU_SYNC, MENU_DECKS, MENU_HOME };
 constexpr int MENU_COUNT = sizeof(MENU_ITEMS) / sizeof(MENU_ITEMS[0]);
 
 // The logical button the user's remapping puts on a physical slot, so a
@@ -81,6 +84,8 @@ void FlashcardStudyActivity::onEnter() {
   flashcards::loadQueue(queue);
   queued = queue.count;
   hadCards = !cached.empty();
+  // Writes only on a change: a desk-mode wake reopens the same deck.
+  if (flashcards::loadLastDeck() != deckId) flashcards::saveLastDeck(deckId);
   // A card with a queued answer waits for the bridge's verdict before it is shown again.
   for (const auto& ref : cached) {
     if (!queue.hasCard(ref.cardId)) order.push_back(ref);
@@ -155,6 +160,25 @@ void FlashcardStudyActivity::grade(const uint8_t rating) {
   ++queued;
   ++pos;
   loadNext();
+}
+
+void FlashcardStudyActivity::confirmSuspend() {
+  setMenuOpen(false);  // Cancel returns to the card
+  auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, "Suspend this card?",
+                                                              "It stops coming up until you unsuspend it in Anki.",
+                                                              "Cancel", "Suspend");
+  if (!confirmation) {
+    LOG_ERR("FCARD", "OOM: suspend confirmation");
+    return;
+  }
+  startActivityForResult(std::move(confirmation), [this](const ActivityResult& res) {
+    if (res.isCancelled) return;
+    {
+      RenderLock lock;  // grade() replaces the card render() may be drawing
+      grade(flashcards::SUSPEND);
+    }
+    requestUpdate();
+  });
 }
 
 void FlashcardStudyActivity::exitToDeckList() {
@@ -269,6 +293,9 @@ void FlashcardStudyActivity::menuLoop() {
     switch (menuIndex) {
       case MENU_RESUME:
         setMenuOpen(false);
+        break;
+      case MENU_SUSPEND:
+        confirmSuspend();
         break;
       case MENU_SYNC:
         openSync();

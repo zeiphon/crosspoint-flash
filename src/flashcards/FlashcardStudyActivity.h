@@ -40,13 +40,16 @@ class FlashcardStudyActivity final : public Activity {
   };
 
   void loadNext();
+  // Queues the card's grade (1 to 4) or flashcards::SUSPEND, then shows the next card.
   void grade(uint8_t rating);
+  // Asks first; a confirmed suspension is queued like a grade.
+  void confirmSuspend();
   // Back of the card: turns front-button presses into grades, guarding against brushed buttons.
   void gradeLoop();
   void exitToDeckList();
-  // Syncs, then comes back to this deck.
+  // Syncs; the sync screen's "Study" comes back to this deck.
   void openSync();
-  // The side buttons open a menu over the card: resume, back to decks, Home.
+  // The side buttons open a menu over the card: resume, suspend, sync, back to decks, Home.
   void menuLoop();
   void setMenuOpen(bool open);
   void drawMenu(const Rect& area) const;

@@ -199,6 +199,34 @@ bool loadDecks(std::vector<DeckInfo>& out) {
   return true;
 }
 
+constexpr char LAST_DECK_FILE[] = "/.flashcards/last_deck.json";
+
+int64_t loadLastDeck() {
+  JsonDocument doc;
+  if (!PersistableStoreBase::readDocFromFile(LAST_DECK_FILE, doc)) return 0;
+  return doc["deck_id"] | static_cast<int64_t>(0);
+}
+
+bool saveLastDeck(const int64_t deckId) {
+  Storage.mkdir(DIR);
+  JsonDocument doc;
+  doc["deck_id"] = deckId;
+  return PersistableStoreBase::writeDocToFile(LAST_DECK_FILE, doc);
+}
+
+bool pickStudyDeck(DeckInfo& out) {
+  std::vector<DeckInfo> decks;
+  loadDecks(decks);
+  const int64_t lastDeckId = loadLastDeck();
+  const auto hasCards = [](const DeckInfo& deck) { return countCachedCards(deck.id) > 0; };
+  auto it = std::find_if(decks.begin(), decks.end(),
+                         [&](const DeckInfo& deck) { return deck.id == lastDeckId && hasCards(deck); });
+  if (it == decks.end()) it = std::find_if(decks.begin(), decks.end(), hasCards);
+  if (it == decks.end()) return false;
+  out = std::move(*it);
+  return true;
+}
+
 bool loadCardIndex(const int64_t deckId, std::vector<CardRef>& out) {
   out.clear();
   HalFile file;
@@ -307,8 +335,12 @@ bool appendAnswer(const Card& card, const uint8_t rating, const uint32_t timeTak
   line += std::to_string(card.cardId);
   line += ",\"card_mod\":";
   line += std::to_string(card.mod);
-  line += ",\"rating\":";
-  line += std::to_string(rating);
+  if (rating == SUSPEND) {
+    line += ",\"action\":\"suspend\"";
+  } else {
+    line += ",\"rating\":";
+    line += std::to_string(rating);
+  }
   line += ",\"answered_at_ms\":";
   line += std::to_string(nowMs());
   line += ",\"time_taken_ms\":";
