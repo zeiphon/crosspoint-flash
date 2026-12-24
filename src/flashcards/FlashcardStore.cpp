@@ -1,5 +1,6 @@
 #include "FlashcardStore.h"
 
+#include <Arduino.h>
 #include <ArduinoJson.h>
 #include <HalStorage.h>
 #include <Logging.h>
@@ -131,6 +132,7 @@ void Settings::load() {
   bridgeUrl = doc["bridge_url"] | "";
   apiKey = obfuscation::deobfuscateFromBase64(doc["api_key_obf"] | "");
   syncOnSleep = doc["sync_on_sleep"] | true;
+  studyAhead = doc["study_ahead"] | false;
   deskMode = doc["desk_mode"] | false;
 }
 
@@ -143,6 +145,7 @@ bool Settings::save() const {
   if (!bridgeUrl.empty()) doc["bridge_url"] = bridgeUrl;
   if (!apiKey.empty()) doc["api_key_obf"] = obfuscation::obfuscateToBase64(apiKey);
   doc["sync_on_sleep"] = syncOnSleep;
+  doc["study_ahead"] = studyAhead;
   doc["desk_mode"] = deskMode;
   return PersistableStoreBase::writeDocToFile(SETTINGS_FILE, doc);
 }
@@ -234,8 +237,8 @@ bool loadCardIndex(const int64_t deckId, std::vector<CardRef>& out) {
 
   JsonDocument filter;
   filter["card_id"] = true;
-  filter["mod"] = true;
 
+  [[maybe_unused]] const unsigned long startMs = millis();  // unused when debug logs are compiled out
   FileReader reader(file);
   JsonDocument doc;
   while (out.size() < MAX_CACHED_CARDS && reader.skipSpace()) {
@@ -248,10 +251,10 @@ bool loadCardIndex(const int64_t deckId, std::vector<CardRef>& out) {
     }
     CardRef ref;
     ref.cardId = doc["card_id"] | static_cast<int64_t>(0);
-    ref.mod = doc["mod"] | static_cast<int64_t>(0);
     ref.offset = offset;
     if (ref.cardId != 0) out.push_back(ref);
   }
+  LOG_DBG("FCARD", "Indexed %u cards in %lu ms", static_cast<unsigned>(out.size()), millis() - startMs);
   return true;
 }
 

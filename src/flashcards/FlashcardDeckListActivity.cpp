@@ -102,6 +102,14 @@ void FlashcardDeckListActivity::buildItems() {
   sleepSync.actionValue = static_cast<int16_t>(sleepSyncRow);
   items.push_back(sleepSync);
 
+  fui::ListItem ahead;
+  ahead.label = "Study ahead";
+  ahead.subtitle = "Each sync also gets the coming week's reviews, for time offline";
+  ahead.value = studyAheadLabel();
+  studyAheadRow = static_cast<int>(items.size());
+  ahead.actionValue = static_cast<int16_t>(studyAheadRow);
+  items.push_back(ahead);
+
   fui::ListItem desk;
   desk.sectionHeading = "Settings";
   desk.label = "Desk mode";
@@ -159,6 +167,13 @@ void FlashcardDeckListActivity::activateIndex(const int index) {
     settings.syncOnSleep = !settings.syncOnSleep;
     settings.save();
     items[sleepSyncRow].value = sleepSyncLabel();
+    requestUpdate();
+    return;
+  }
+  if (index == studyAheadRow) {
+    settings.studyAhead = !settings.studyAhead;
+    settings.save();
+    items[studyAheadRow].value = studyAheadLabel();
     requestUpdate();
     return;
   }

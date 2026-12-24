@@ -78,18 +78,15 @@ void FlashcardStudyActivity::onEnter() {
                                         : GfxRenderer::Orientation::Portrait);
   }
 
-  std::vector<flashcards::CardRef> cached;
-  flashcards::loadCardIndex(deckId, cached);
+  flashcards::loadCardIndex(deckId, order);
   flashcards::QueueSummary queue;
   flashcards::loadQueue(queue);
   queued = queue.count;
-  hadCards = !cached.empty();
+  hadCards = !order.empty();
   // Writes only on a change: a desk-mode wake reopens the same deck.
   if (flashcards::loadLastDeck() != deckId) flashcards::saveLastDeck(deckId);
   // A card with a queued answer waits for the bridge's verdict before it is shown again.
-  for (const auto& ref : cached) {
-    if (!queue.hasCard(ref.cardId)) order.push_back(ref);
-  }
+  std::erase_if(order, [&queue](const flashcards::CardRef& ref) { return queue.hasCard(ref.cardId); });
   // Back from sleep: the card that was on screen comes first, even if a sleep sync reordered the
   // cache. Gone from the cache, it was answered elsewhere, and the deck starts as usual.
   if (resumeCardId != 0) {

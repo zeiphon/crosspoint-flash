@@ -17,7 +17,7 @@ constexpr char SETTINGS_FILE[] = "/.flashcards/settings.json";
 // At the SD root, because the web file manager does not open dot folders.
 constexpr char BRIDGE_IMPORT_FILE[] = "/flashcards-bridge.json";
 
-constexpr size_t MAX_CACHED_CARDS = 200;
+constexpr size_t MAX_CACHED_CARDS = 500;  // per deck; also the largest limit the bridge takes
 constexpr size_t MAX_QUEUED_ANSWERS = 1000;
 constexpr uint32_t MAX_TIME_TAKEN_MS = 60000;
 
@@ -30,6 +30,7 @@ struct Settings {
   std::string bridgeUrl;    // "http://host" or "https://host", no trailing slash
   std::string apiKey;       // plain in RAM; obfuscated on SD with the chip's MAC, never logged
   bool syncOnSleep = true;  // sync on the way into sleep when answers are waiting
+  bool studyAhead = false;  // a sync also fetches upcoming reviews, for time offline
   bool deskMode = false;    // sleep after each grade; the power button wakes onto the answer
 
   bool bridgeReady() const { return !bridgeUrl.empty() && !apiKey.empty(); }
@@ -69,7 +70,6 @@ bool pickStudyDeck(DeckInfo& out);
 // One cached card as a position in its deck's cache file; the text stays on SD.
 struct CardRef {
   int64_t cardId = 0;
-  int64_t mod = 0;
   uint32_t offset = 0;
 };
 

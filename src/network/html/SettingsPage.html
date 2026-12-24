@@ -741,6 +741,8 @@
           (fc.hasApiKey ? ' <button class="btn-small btn-delete" type="button" onclick="clearFlashcardKey()">Clear</button>' : '')) +
       renderFlashcardRow('Sync when sleeping', renderFlashcardToggle('fc-sleep-sync', fc.syncOnSleep),
         'When answers are waiting and a saved Wi-Fi network is in range') +
+      renderFlashcardRow('Study ahead', renderFlashcardToggle('fc-study-ahead', fc.studyAhead),
+        'Each sync also gets the coming week\'s reviews, for time offline') +
       '<h3 style="margin:16px 0 8px;">Study</h3>' +
       renderFlashcardRow('Desk mode', renderFlashcardToggle('fc-desk', fc.deskMode),
         'Sleep after each answer; the power button wakes onto the next answer') +
@@ -793,6 +795,8 @@
     else if (keyEl.dataset.cleared) changes.apiKey = '';
     const sleepSync = document.getElementById('fc-sleep-sync').checked;
     if (sleepSync !== fc.syncOnSleep) changes.syncOnSleep = sleepSync;
+    const studyAhead = document.getElementById('fc-study-ahead').checked;
+    if (studyAhead !== fc.studyAhead) changes.studyAhead = studyAhead;
     const desk = document.getElementById('fc-desk').checked;
     if (desk !== fc.deskMode) changes.deskMode = desk;
     const orientation = document.getElementById('fc-orientation').value;

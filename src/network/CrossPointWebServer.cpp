@@ -2126,6 +2126,7 @@ void CrossPointWebServer::handleGetFlashcardSettings() const {
   doc["bridgeUrl"] = settings.bridgeUrl;
   doc["hasApiKey"] = !settings.apiKey.empty();
   doc["syncOnSleep"] = settings.syncOnSleep;
+  doc["studyAhead"] = settings.studyAhead;
   doc["deskMode"] = settings.deskMode;
   if (doc.overflowed()) {
     LOG_ERR("WEB", "OOM: flash-card settings JSON");
@@ -2193,8 +2194,9 @@ void CrossPointWebServer::handlePostFlashcardSettings() {
       return;
     }
     std::string key = doc["apiKey"].as<std::string>();
-    key.erase(std::remove_if(key.begin(), key.end(), [](const char c) { return std::isspace(static_cast<uint8_t>(c)); }),
-              key.end());
+    key.erase(
+        std::remove_if(key.begin(), key.end(), [](const char c) { return std::isspace(static_cast<uint8_t>(c)); }),
+        key.end());
     if (key.size() > FLASHCARD_KEY_MAX || key.find('\0') != std::string::npos) {
       server->send(400, "text/plain", "API key: at most 128 characters");
       return;
@@ -2203,6 +2205,7 @@ void CrossPointWebServer::handlePostFlashcardSettings() {
   }
   if (!doc["boldFront"].isNull()) settings.boldFront = doc["boldFront"].as<bool>();
   if (!doc["syncOnSleep"].isNull()) settings.syncOnSleep = doc["syncOnSleep"].as<bool>();
+  if (!doc["studyAhead"].isNull()) settings.studyAhead = doc["studyAhead"].as<bool>();
   if (!doc["deskMode"].isNull()) settings.deskMode = doc["deskMode"].as<bool>();
 
   if (!settings.save()) {

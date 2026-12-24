@@ -152,6 +152,7 @@ void FlashcardSyncActivity::run() {
     summary.push_back("No answers to send");
   }
   if (result.answersHeld) summary.push_back("Answers kept: run anki-bridge-admin full-sync on the server");
+  if (result.oldBridge) summary.push_back("Update the bridge to cache up to 500 cards a deck");
   show(State::Done, "Sync finished",
        plural(result.cards, "card", "cards") + " ready in " + plural(result.decks, "deck", "decks"),
        std::move(summary));

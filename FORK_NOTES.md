@@ -28,7 +28,7 @@ are JSON integers (Anki ids fit in int64).
 | `GET /health` | `{"ok": true}` |
 | `GET /status` | `server_time_ms`, `sync_state` (`ok`, `syncing`, `error`, `full_sync_required`), `last_sync_ms`, `pending_answers`, `due{new,learning,review}` |
 | `GET /decks` | `{"decks": [{"id", "name", "due"{...}}]}` |
-| `GET /cards/next?deck_id=&limit=` | `deck_id`, `generated_at_ms`, `cards[]` of `card_id`, `note_id`, `mod`, `queue`, `front`, `back`, `has_media`, `truncated`, `next_intervals{again,hard,good,easy}`. `limit` is 1 to 50, default 10. No `deck_id` means the default deck. |
+| `GET /cards/next?deck_id=&limit=&ahead_days=` | `deck_id`, `generated_at_ms`, `cards[]` of `card_id`, `note_id`, `mod`, `queue`, `front`, `back`, `has_media`, `truncated`, `next_intervals{again,hard,good,easy}`. `limit` is 1 to 500, default 10. `ahead_days` is 0 to 30, default 0. No `deck_id` means the default deck. |
 | `POST /answers` | Body `{"answers": [{"id", "card_id", "card_mod", "rating" or "action", "answered_at_ms", "time_taken_ms"}]}`, at most 100 (`max_batch_size`). Returns `{"results": [{"id", "status"}], "sync_queued"}`. |
 | `POST /sync` | 202 `{"sync_queued": true}`, or 429 with `Retry-After` |
 
@@ -164,7 +164,7 @@ All in `src/flashcards/`:
 | `FlashcardStore` | SD files under `/.flashcards`: decks, card cache index, answer queue, settings |
 | `CardText` | Fits card text to a box: wraps, shrinks a font step at a time, ellipsis at the end |
 | `CardFont` | The card font's sizes as font steps: built-in NotoSans, or an SD `.cpfont` family |
-| `FlashcardDeckListActivity` | Home > Flash cards: decks, sync, bridge URL and key, queue size and clear, orientation, card font |
+| `FlashcardDeckListActivity` | Home > Flash cards: decks, sync, bridge URL and key, queue size and clear, study ahead, orientation, card font |
 | `FlashcardFontActivity` | Card font picker: built-in, then installed SD families |
 | `FlashcardStudyActivity` | Front, reveal, back, four grades; a menu with Suspend card |
 | `FlashcardBridge` | `BridgeClient`: GET and POST to `/api/v1` with the bearer key, or a GET saved to SD |
@@ -229,9 +229,25 @@ Design points:
 - **Order.** Join Wi-Fi (upstream's picker, which joins a saved network by itself). Send the queue
   in batches of 50. Every result status is final, so each reported id leaves the queue; unreadable
   lines go too. A 409 `full_sync_required` keeps the queue and carries on to fetching. Then
-  `GET /decks` replaces `decks.json`, and each deck's `GET /cards/next?limit=50` replaces its
-  cache. Cache files of decks that are gone are deleted.
-- **Memory.** The bridge caps responses at 16 KB. `/cards/next` is streamed to
+  `GET /decks` replaces `decks.json`, and each deck's `GET /cards/next?limit=500` replaces its
+  cache. Cache files of decks that are gone are deleted. A bridge from before the 500-card limit
+  answers 400; the sync then asks again with `limit=50`, as before, and the summary says to update
+  the bridge.
+- **Study ahead** (off by default). Every sync, the sleep sync included, adds `ahead_days=7`: when
+  today's queue has fewer than 500 cards, the bridge fills the rest with reviews held back by the
+  daily limit, then with the coming week's, soonest first. It is for time offline. Anki gives early
+  reviews shorter intervals, so turn it off again afterwards; the next sync goes back to today's
+  cards. New cards keep Anki's daily limit. For more, use Custom study, "Increase today's new card
+  limit", in Anki on the day; sync Anki, wait for the bridge's next sync (up to 10 minutes, or
+  `anki-bridge-admin sync`), then sync the device.
+- **Offline limits.** Up to 500 cards a deck (fewer when they do not fit in the bridge's 512 KB
+  response) and 1000 waiting answers in all. The card index takes 16 bytes of RAM a card, 8 KB for
+  a full deck.
+- **Before a flight.** Turn Study ahead on and Sync when sleeping off, then Sync now. With no network
+  in range, every sleep with answers waiting would spend about 10 s trying to join Wi-Fi, or a few
+  seconds scanning when several networks are saved. Afterwards, turn Study ahead off and Sync when
+  sleeping on, then Sync now.
+- **Memory.** The bridge caps `/cards/next` at 512 KB by default. It is streamed to
   `cache/<id>.part`, then split one card at a time into `<id>.jsonl` (through `.tmp` and
   `replaceFile`), so a card download never sits in RAM whole.
 - **Code.** `FlashcardSync` (`runSync`) does the work with no screen. `FlashcardSyncActivity` adds
@@ -277,6 +293,12 @@ asks first), or delete the file.
 
 ## Still to check
 
+- Timing with full caches on the device. Opening a deck, and every wake from sleep on the study
+  screen, indexes the whole cache file: the debug log shows "Indexed N cards in M ms". The deck
+  list reads every cache file in full to count its cards. Each sync downloads up to 500 cards for
+  every deck, parent decks included. If any of these is slow, storeCards could write a small
+  binary index (card id and offset) beside each cache file.
+- Heap after the study screen opens with a full deck, a full answer queue and an SD card font.
 - Which panel edge the front buttons sit on in landscape, on the device. From
   `getOrientedViewableTRBL`, `LandscapeCounterClockwise` should put them on the right.
 - Heap headroom for a wolfSSL handshake with the reader caches freed.

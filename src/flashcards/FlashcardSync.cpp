@@ -17,7 +17,8 @@ namespace {
 constexpr size_t ANSWER_BATCH = 50;
 // The queue holds at most MAX_QUEUED_ANSWERS; a few spare rounds cover answers the bridge skipped.
 constexpr int MAX_ANSWER_ROUNDS = static_cast<int>(MAX_QUEUED_ANSWERS / ANSWER_BATCH) + 4;
-constexpr int CARDS_PER_DECK = 50;  // the bridge's largest limit
+constexpr int AHEAD_DAYS = 7;            // for Settings::studyAhead; the soonest reviews come first
+constexpr size_t OLD_BRIDGE_LIMIT = 50;  // the largest limit of a bridge from before MAX_CACHED_CARDS
 constexpr size_t MAX_SMALL_RESPONSE = 16 * 1024;
 
 class SyncRun {
@@ -65,9 +66,12 @@ class SyncRun {
   }
 
   bool sendAnswers() {
-    QueueSummary queue;
-    loadQueue(queue);
-    const size_t total = queue.count;
+    // Only the count: the card ids would hold up to 8 KB through the TLS handshake.
+    const size_t total = [] {
+      QueueSummary queue;
+      loadQueue(queue);
+      return queue.count;
+    }();
     std::string body;
     std::string response;
     for (int round = 0; round < MAX_ANSWER_ROUNDS; ++round) {
@@ -127,9 +131,11 @@ class SyncRun {
     Storage.mkdir(CACHE_DIR);
     for (const auto& deck : decks) {
       step("Getting cards", deck.name);
-      const std::string path =
-          "/cards/next?deck_id=" + std::to_string(deck.id) + "&limit=" + std::to_string(CARDS_PER_DECK);
-      const int status = bridge.getToFile(path, downloadPath(deck.id));
+      int status = fetchDeck(deck.id, result.oldBridge ? OLD_BRIDGE_LIMIT : MAX_CACHED_CARDS);
+      if (status == 400 && !result.oldBridge) {  // the limit is too large for this bridge
+        result.oldBridge = true;
+        status = fetchDeck(deck.id, OLD_BRIDGE_LIMIT);
+      }
       if (status == 404) continue;  // deleted in Anki since /decks
       if (status != 200) return failRequest(status);
       size_t stored = 0;
@@ -138,6 +144,12 @@ class SyncRun {
     }
     pruneCache(decks);
     return true;
+  }
+
+  int fetchDeck(const int64_t deckId, const size_t limit) {
+    std::string path = "/cards/next?deck_id=" + std::to_string(deckId) + "&limit=" + std::to_string(limit);
+    if (settings.studyAhead) path += "&ahead_days=" + std::to_string(AHEAD_DAYS);
+    return bridge.getToFile(path, downloadPath(deckId));
   }
 
   const Settings& settings;

@@ -483,6 +483,7 @@ fonts the device offers: `""` (built-in) first, then installed SD families.
   "bridgeUrl": "https://bridge.example",
   "hasApiKey": true,
   "syncOnSleep": true,
+  "studyAhead": false,
   "deskMode": false
 }
 ```

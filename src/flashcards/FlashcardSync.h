@@ -17,6 +17,7 @@ struct SyncResult {
   size_t answersSent = 0;
   size_t answersNotApplied = 0;  // stale, not_found or invalid: the card changed in Anki
   bool answersHeld = false;      // the bridge needs a full sync, so the queue was kept
+  bool oldBridge = false;        // the bridge takes 50 cards a deck at most, so fewer were cached
   size_t cards = 0;
   size_t decks = 0;
 };
